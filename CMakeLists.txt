@@ -177,3 +177,31 @@ if(BBG_BUILD_TESTS AND BUILD_TESTING)
 
     add_test(NAME BloombergQuantAndConcurrencyTests COMMAND bloomberg_tests)
 endif()
+
+# ---------------------------------------------------------------------------
+# Reproducible Micro-Benchmarks (Google Benchmark)
+# ---------------------------------------------------------------------------
+if(BBG_BUILD_BENCHMARKS)
+    set(BENCHMARK_ENABLE_TESTING OFF CACHE BOOL "" FORCE)
+    set(BENCHMARK_ENABLE_GTEST_TESTS OFF CACHE BOOL "" FORCE)
+    set(BENCHMARK_ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
+    set(BENCHMARK_ENABLE_WERROR OFF CACHE BOOL "" FORCE)
+
+    FetchContent_Declare(
+        googlebenchmark
+        GIT_REPOSITORY https://github.com/google/benchmark.git
+        GIT_TAG v1.9.1
+        GIT_SHALLOW TRUE
+    )
+    FetchContent_MakeAvailable(googlebenchmark)
+
+    add_executable(bloomberg_benchmarks
+        benchmarks/hotpath_benchmarks.cpp
+    )
+    target_link_libraries(bloomberg_benchmarks PRIVATE bbg_core benchmark::benchmark_main)
+    bbg_apply_strict_flags(bloomberg_benchmarks)
+
+    if(WIN32 AND MINGW)
+        target_link_options(bloomberg_benchmarks PRIVATE -static -static-libgcc -static-libstdc++)
+    endif()
+endif()
