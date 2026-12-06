@@ -178,3 +178,29 @@ jobs:
           UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
           TSAN_OPTIONS: halt_on_error=1
         run: ctest --test-dir build-${{ matrix.preset }} --output-on-failure -V
+
+  benchmarks:
+    name: Micro-Benchmarks (Google Benchmark)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Ninja
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ninja-build
+
+      - name: Configure (Benchmarks, C++23, -Werror)
+        run: |
+          cmake -B build-bench -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DBBG_WARNINGS_AS_ERRORS=ON \
+            -DBBG_BUILD_GUI=OFF \
+            -DBBG_BUILD_TESTS=OFF \
+            -DBBG_BUILD_BENCHMARKS=ON
+
+      - name: Build Benchmarks
+        run: cmake --build build-bench --parallel
+
+      - name: Run Smoke Benchmarks
+        run: ./build-bench/bloomberg_benchmarks --benchmark_min_time=0.05s
