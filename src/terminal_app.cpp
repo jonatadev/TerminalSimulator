@@ -94,7 +94,9 @@ void TerminalApp::ExportCurrentViewToFile(std::string_view format_type) {
 
 void TerminalApp::ExecuteCommand(std::string_view raw_cmd) {
     std::string cmd(raw_cmd);
-    std::transform(cmd.begin(), cmd.end(), cmd.begin(), [](unsigned char c){ return std::toupper(c); });
+    std::transform(cmd.begin(), cmd.end(), cmd.begin(), [](unsigned char c) {
+        return static_cast<char>(std::toupper(c));
+    });
 
     sim_.SelectEquityByTicker(cmd);
 
@@ -337,7 +339,9 @@ void TerminalApp::RenderCommandAutocompletePopup() {
     if (!show_autocomplete_ || command_buf_[0] == '\0') return;
 
     std::string query = command_buf_;
-    std::transform(query.begin(), query.end(), query.begin(), [](unsigned char c){ return std::toupper(c); });
+    std::transform(query.begin(), query.end(), query.begin(), [](unsigned char c) {
+        return static_cast<char>(std::toupper(c));
+    });
 
     struct Suggestion {
         const char* cmd;
@@ -370,9 +374,13 @@ void TerminalApp::RenderCommandAutocompletePopup() {
     int shown = 0;
     for (const auto& item : kCatalog) {
         std::string c_up = item.cmd;
-        std::transform(c_up.begin(), c_up.end(), c_up.begin(), [](unsigned char c){ return std::toupper(c); });
+        std::transform(c_up.begin(), c_up.end(), c_up.begin(), [](unsigned char c) {
+            return static_cast<char>(std::toupper(c));
+        });
         std::string d_up = item.desc;
-        std::transform(d_up.begin(), d_up.end(), d_up.begin(), [](unsigned char c){ return std::toupper(c); });
+        std::transform(d_up.begin(), d_up.end(), d_up.begin(), [](unsigned char c) {
+            return static_cast<char>(std::toupper(c));
+        });
 
         if (c_up.find(query) != std::string::npos || d_up.find(query) != std::string::npos) {
             ImGui::PushID(shown);
