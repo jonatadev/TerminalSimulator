@@ -23,8 +23,22 @@
 
 namespace bbg {
 
+/**
+ * @brief Real-time multi-asset market simulator and domain facade for the terminal UI.
+ *
+ * Composes PortfolioManager (SRP), IClock (DIP), IMarketFeedClient (DIP), and
+ * ITickGenerator (Strategy), streaming ticks from a background producer thread (or
+ * frame accumulator under WebAssembly) into the UI thread via a lock-free SPSCRingBuffer.
+ *
+ * @thread_safety Public query/mutation methods are designed to be called from the UI thread;
+ *                atomic controls (SetLiveTicksEnabled, SetLiveWebApiEnabled, TotalTicksProcessed)
+ *                and GetFeedStatus() are safe to call from any thread.
+ */
 class MarketSimulator {
 public:
+    /**
+     * @brief Constructs the simulator with injectable feed, clock, and tick-generator strategies.
+     */
     explicit MarketSimulator(
         std::unique_ptr<feed::IMarketFeedClient> feed_client = feed::CreateDefaultFeedClient(),
         std::shared_ptr<const IClock> clock = CreateDefaultClock(),
@@ -37,6 +51,11 @@ public:
     MarketSimulator(MarketSimulator&&) = delete;
     MarketSimulator& operator=(MarketSimulator&&) = delete;
 
+    /**
+     * @brief Drains queued market ticks into UI state and advances flash timers.
+     * @param dt Elapsed frame time in seconds.
+     * @return True if any cell flash animation is still active.
+     */
     [[nodiscard]] bool UpdateUIState(float dt);
 
     [[nodiscard]] const EquityProfile& GetActiveEquity() const noexcept {
@@ -80,10 +99,21 @@ public:
         return fx_currencies_;
     }
 
+    /**
+     * @brief Validates and executes an EMSX order against the composed PortfolioManager.
+     * @param side Buy or Sell direction.
+     * @param qty Positive share quantity.
+     * @param type Market or Limit order type.
+     * @param limit_px Positive limit price (used when type == OrderType::Limit).
+     * @return Executed EMSXOrder record on success, or typed OrderError on validation/cash failure.
+     */
     [[nodiscard]] std::expected<EMSXOrder, OrderError> SubmitEMSXOrder(OrderSide side, int qty,
                                                                        OrderType type,
                                                                        double limit_px);
 
+    /**
+     * @brief Computes portfolio NAV, unrealized/realized P&L, and parametric 95% 1-day VaR.
+     */
     [[nodiscard]] portfolio::PortfolioRiskSnapshot ComputePortfolioRisk() const noexcept {
         return portfolio_manager_.ComputeRiskSnapshot();
     }

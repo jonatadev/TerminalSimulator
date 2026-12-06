@@ -169,9 +169,9 @@ void RenderFAPagerAndZoomBar(AppState& state) {
     ImGui::SameLine();
     ImGui::PushStyleColor(ImGuiCol_Button, Colors::AmberHeaderBg);
     ImGui::PushStyleColor(ImGuiCol_Text, Colors::TextBlack);
-    char zbuf[16]{};
-    std::snprintf(zbuf, sizeof(zbuf), "%.0f%%", state.fa.zoom_pct);
-    if (ImGui::Button(zbuf, ImVec2(45, 18))) {
+    std::array<char, 16> zbuf{};
+    std::snprintf(zbuf.data(), zbuf.size(), "%.0f%%", state.fa.zoom_pct);
+    if (ImGui::Button(zbuf.data(), ImVec2(45, 18))) {
         state.fa.zoom_pct = 100.0f;
     }
     ImGui::PopStyleColor(2);
@@ -282,9 +282,9 @@ void RenderFAQuoteBanner(const MarketSimulator& sim) {
     ImGui::SameLine(158.0f);
     ImGui::TextColored(Colors::Amber, "Vol");
     ImGui::SameLine(192.0f);
-    char vol_str[32]{};
-    (void)FormatNumberWithCommas(vol_str, sizeof(vol_str), static_cast<double>(eq.volume), 0);
-    ImGui::TextColored(Colors::TextWhite, "%s", vol_str);
+    std::array<char, 32> vol_str{};
+    (void)FormatNumberWithCommas(vol_str.data(), vol_str.size(), static_cast<double>(eq.volume), 0);
+    ImGui::TextColored(Colors::TextWhite, "%s", vol_str.data());
 
     ImGui::SameLine(298.0f); ImGui::TextColored(Colors::Amber, "O");
     ImGui::SameLine(314.0f); ImGui::TextColored(Colors::TextWhite, "%.2fK", eq.open_price);
@@ -404,7 +404,7 @@ void RenderFAMainTable(const MarketSimulator& sim, AppState& state) {
         render_header_row(h2, ToU32(ImVec4(0.14f, 0.15f, 0.17f, 1.0f)));
 
         ImDrawList* dl = ImGui::GetWindowDrawList();
-        char num_buf[48]{};
+        std::array<char, 48> num_buf{};
         for (std::size_t r_idx = 0; r_idx < eq.fa_rows.size(); ++r_idx) {
             const auto& row = eq.fa_rows[r_idx];
             if (row.has_section_gap_above) {
@@ -432,9 +432,9 @@ void RenderFAMainTable(const MarketSimulator& sim, AppState& state) {
                 if (!row.is_sub_margin && !is_eps) {
                     v *= fx_mult * period_mult;
                 }
-                (void)FormatNumberWithCommas(num_buf, sizeof(num_buf), v, decimals);
+                (void)FormatNumberWithCommas(num_buf.data(), num_buf.size(), v, decimals);
                 DrawColoredCellTextRight(
-                    num_buf, (c == 6 && !row.is_sub_margin) ? Colors::TextWhite : row_color);
+                    num_buf.data(), (c == 6 && !row.is_sub_margin) ? Colors::TextWhite : row_color);
             }
         }
         ImGui::EndTable();

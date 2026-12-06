@@ -4,6 +4,7 @@
 #include "theme.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 
@@ -25,7 +26,7 @@ void RenderImapHeatmapTiles(MarketSimulator& sim, AppState& state, float width, 
     const float tile_w = (grid_w - static_cast<float>(kCols - 1) * 6.0f) / static_cast<float>(kCols);
     constexpr float kTileH = 68.0f;
 
-    char label[96]{};
+    std::array<char, 96> label{};
     for (std::size_t i = 0; i < tiles.size(); ++i) {
         if (i % static_cast<std::size_t>(kCols) != 0U) {
             ImGui::SameLine(0, 6.0f);
@@ -39,9 +40,9 @@ void RenderImapHeatmapTiles(MarketSimulator& sim, AppState& state, float width, 
         ImGui::PushID(static_cast<int>(i));
         ImGui::PushStyleColor(ImGuiCol_Button, bg_col);
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, Colors::AmberHeaderBg);
-        std::snprintf(label, sizeof(label), "%s (%s)\n$%.2f\n%+0.2f%%", t.ticker.c_str(),
+        std::snprintf(label.data(), label.size(), "%s (%s)\n$%.2f\n%+0.2f%%", t.ticker.c_str(),
                       t.sector.c_str(), t.last_price, t.pct_change);
-        if (ImGui::Button(label, ImVec2(tile_w, kTileH))) {
+        if (ImGui::Button(label.data(), ImVec2(tile_w, kTileH))) {
             if (sim.SelectEquityByTicker(t.ticker)) {
                 state.current_screen = commands::ScreenId::FaFinancials;
             }

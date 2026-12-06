@@ -6,6 +6,8 @@
 #include "theme.h"
 #include "ui/ui_widgets.h"
 
+#include <array>
+
 namespace bbg::ui {
 
 using namespace BloombergTheme;
@@ -51,10 +53,10 @@ void RenderUSSWRedHeaderBar(MarketSimulator& sim) {
         ImGui::EndPopup();
     }
 
-    char time_buf[16]{};
-    (void)FormatLocalTimeHMS(time_buf, sizeof(time_buf));
+    std::array<char, 16> time_buf{};
+    (void)FormatLocalTimeHMS(time_buf.data(), time_buf.size());
     ImGui::SameLine(375.0f);
-    ImGui::TextColored(Colors::TextWhite, "%s", time_buf);
+    ImGui::TextColored(Colors::TextWhite, "%s", time_buf.data());
 
     const char* title = "Swaps Markets: United States";
     const float tw = ImGui::CalcTextSize(title).x;
@@ -83,7 +85,7 @@ void RenderUSSWTopMatrix(const MarketSimulator& sim) {
     ImGui::TableSetupColumn("FH/SW", ImGuiTableColumnFlags_WidthStretch, 1.05f);
     ImGui::TableHeadersRow();
 
-    char buf[24]{};
+    std::array<char, 24> buf{};
     for (const auto& row : sim.GetUSSWRows()) {
         ImGui::TableNextRow(ImGuiTableRowFlags_None, 22.0f);
         ImGui::TableSetColumnIndex(0);
@@ -99,8 +101,8 @@ void RenderUSSWTopMatrix(const MarketSimulator& sim) {
 
         ImGui::TableSetColumnIndex(3);
         if (row.has_fnma) {
-            (void)FormatFixed(buf, sizeof(buf), row.fnma, 3);
-            DrawColoredCellTextRight(buf, Colors::Amber);
+            (void)FormatFixed(buf.data(), buf.size(), row.fnma, 3);
+            DrawColoredCellTextRight(buf.data(), Colors::Amber);
         }
 
         ImGui::TableSetColumnIndex(4);
@@ -111,8 +113,8 @@ void RenderUSSWTopMatrix(const MarketSimulator& sim) {
 
         ImGui::TableSetColumnIndex(6);
         if (row.has_fhlmc) {
-            (void)FormatFixed(buf, sizeof(buf), row.fhlmc, 3);
-            DrawColoredCellTextRight(buf, Colors::Amber);
+            (void)FormatFixed(buf.data(), buf.size(), row.fhlmc, 3);
+            DrawColoredCellTextRight(buf.data(), Colors::Amber);
         }
 
         ImGui::TableSetColumnIndex(7);
@@ -131,8 +133,8 @@ void RenderUSSWIndexCards(const MarketSimulator& sim) {
     const float gap = 6.0f;
     const float card_w = (total_w - gap * 3.0f) / 4.0f;
 
-    char price_buf[32]{};
-    char chg_buf[32]{};
+    std::array<char, 32> price_buf{};
+    std::array<char, 32> chg_buf{};
     for (std::size_t i = 0; i < indices.size(); ++i) {
         if (i > 0) {
             ImGui::SameLine(0, gap);
@@ -153,13 +155,14 @@ void RenderUSSWIndexCards(const MarketSimulator& sim) {
         ImGui::SetCursorPos(ImVec2(6.0f, 26.0f));
         ImGui::TextColored(Colors::TextWhite, "%s", indices[i].symbol.c_str());
 
-        (void)FormatFixed(price_buf, sizeof(price_buf), indices[i].price, 2, false);
-        (void)FormatFixed(chg_buf, sizeof(chg_buf), indices[i].change, 2, true);
+        (void)FormatFixed(price_buf.data(), price_buf.size(), indices[i].price, 2, false);
+        (void)FormatFixed(chg_buf.data(), chg_buf.size(), indices[i].change, 2, true);
 
         ImGui::SameLine(card_w * 0.43f);
-        ImGui::TextColored(Colors::Amber, "%s", price_buf);
+        ImGui::TextColored(Colors::Amber, "%s", price_buf.data());
         ImGui::SameLine();
-        DrawColoredCellTextRight(chg_buf, indices[i].change >= 0.0 ? Colors::UpGreen : Colors::DownRed);
+        DrawColoredCellTextRight(chg_buf.data(),
+                                 indices[i].change >= 0.0 ? Colors::UpGreen : Colors::DownRed);
 
         ImGui::EndChild();
         ImGui::PopID();
@@ -176,7 +179,7 @@ void RenderUSSWBottomSection(const MarketSimulator& sim) {
     const ImGuiTableFlags tflags =
         ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp;
 
-    char buf[32]{};
+    std::array<char, 32> buf{};
     if (ImGui::BeginTable("##CashMarketTable", 1, tflags, ImVec2(w_cash, avail_h))) {
         ImGui::TableSetupColumn("Cash Market");
         ImGui::TableHeadersRow();
@@ -185,8 +188,8 @@ void RenderUSSWBottomSection(const MarketSimulator& sim) {
             ImGui::TableSetColumnIndex(0);
             ImGui::TextColored(Colors::TextWhite, "%s", item.name.c_str());
             ImGui::SameLine();
-            (void)FormatFixed(buf, sizeof(buf), item.rate, 5);
-            DrawColoredCellTextRight(buf, Colors::Amber);
+            (void)FormatFixed(buf.data(), buf.size(), item.rate, 5);
+            DrawColoredCellTextRight(buf.data(), Colors::Amber);
         }
         ImGui::EndTable();
     }
@@ -222,12 +225,13 @@ void RenderUSSWBottomSection(const MarketSimulator& sim) {
             ImGui::TableSetColumnIndex(0);
             ImGui::TextColored(Colors::TextWhite, "%-3s", srow.expiry.c_str());
             ImGui::SameLine();
-            (void)FormatFixed(buf, sizeof(buf), srow.tenors[0], 3);
-            DrawColoredCellTextRight(buf, Colors::Amber);
+            (void)FormatFixed(buf.data(), buf.size(), srow.tenors[0], 3);
+            DrawColoredCellTextRight(buf.data(), Colors::Amber);
             for (int c = 1; c < 6; ++c) {
                 ImGui::TableSetColumnIndex(c);
-                (void)FormatFixed(buf, sizeof(buf), srow.tenors[static_cast<std::size_t>(c)], 3);
-                DrawColoredCellTextRight(buf, Colors::Amber);
+                (void)FormatFixed(buf.data(), buf.size(),
+                                  srow.tenors[static_cast<std::size_t>(c)], 3);
+                DrawColoredCellTextRight(buf.data(), Colors::Amber);
             }
         }
         ImGui::EndTable();

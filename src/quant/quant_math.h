@@ -9,6 +9,9 @@
 
 namespace bbg::quant {
 
+/**
+ * @brief Closed-form European option pricing and first/second-order Greeks.
+ */
 struct BlackScholesResult {
     double call_price = 0.0;
     double put_price = 0.0;
@@ -20,15 +23,35 @@ struct BlackScholesResult {
     double put_theta = 0.0;  // per calendar day
 };
 
+/**
+ * @brief Standard normal cumulative distribution function Phi(x).
+ * @param x Standardized quantile.
+ * @return Probability P(Z <= x) in [0, 1].
+ */
 [[nodiscard]] inline double NormalCDF(double x) noexcept {
     return 0.5 * std::erfc(-x / std::numbers::sqrt2);
 }
 
+/**
+ * @brief Standard normal probability density function phi(x).
+ * @param x Standardized quantile.
+ * @return Density value at x.
+ */
 [[nodiscard]] inline double NormalPDF(double x) noexcept {
     constexpr double kInvSqrt2Pi = 0.39894228040143267794;
     return kInvSqrt2Pi * std::exp(-0.5 * x * x);
 }
 
+/**
+ * @brief Computes European Call/Put prices and Greeks via Black-Scholes-Merton.
+ * @param spot Underlying spot price (clamped to >= 1e-6).
+ * @param strike Option strike price (clamped to >= 1e-6).
+ * @param time_years Time to maturity in years (clamped to >= 1e-6).
+ * @param volatility Annualized implied volatility (clamped to [1e-4, 5.0]).
+ * @param risk_free_rate Continuously compounded risk-free rate.
+ * @return Option prices and Greeks (vega per 1% vol, theta per calendar day).
+ * @thread_safety Pure function; safe to call concurrently from any thread.
+ */
 [[nodiscard]] inline BlackScholesResult PriceEuropeanOption(double spot, double strike, double time_years,
                                                             double volatility,
                                                             double risk_free_rate) noexcept {
@@ -70,7 +93,12 @@ struct TechnicalSeries {
     std::vector<double> rsi14;
 };
 
-// O(N) sliding-window computation into caller-owned reusable buffers (zero allocations on steady-state).
+/**
+ * @brief Computes SMA(20), SMA(50), Bollinger Bands(20,2), and RSI(14) in O(N) time.
+ * @param prices Contiguous span of historical closing prices.
+ * @param out Caller-owned reusable output buffers (zero steady-state heap allocations).
+ * @thread_safety Reentrant when callers supply distinct @p out instances.
+ */
 inline void ComputeTechnicalsInto(std::span<const double> prices, TechnicalSeries& out) {
     const std::size_t n = prices.size();
     out.sma20.resize(n);
