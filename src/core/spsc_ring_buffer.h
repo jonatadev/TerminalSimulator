@@ -2,21 +2,30 @@
 
 #include <array>
 #include <atomic>
+#include <bit>
 #include <cstddef>
+#include <type_traits>
 
 namespace bbg {
 
-// Lock-free Single-Producer Single-Consumer (SPSC) Ring Buffer.
+// Cache-line-padded lock-free Single-Producer Single-Consumer (SPSC) Ring Buffer.
+// Uses power-of-two bitmasking and cached peer indices to minimize inter-core cache-line bouncing.
 template <typename T, std::size_t Capacity>
 class SPSCRingBuffer {
 public:
-    static_assert(Capacity >= 2, "SPSCRingBuffer capacity must be at least 2");
+    static_assert(Capacity >= 2 && std::has_single_bit(Capacity),
+                  "SPSCRingBuffer capacity must be a power of two >= 2");
+    static_assert(std::is_trivially_copyable_v<T>,
+                  "SPSCRingBuffer requires trivially copyable elements for lock-free transport");
 
     [[nodiscard]] bool Push(const T& item) noexcept {
         const std::size_t w = write_idx_.load(std::memory_order_relaxed);
-        const std::size_t next_w = (w + 1) % Capacity;
-        if (next_w == read_idx_.load(std::memory_order_acquire)) {
-            return false;
+        const std::size_t next_w = (w + 1U) & kMask;
+        if (next_w == cached_read_idx_) {
+            cached_read_idx_ = read_idx_.load(std::memory_order_acquire);
+            if (next_w == cached_read_idx_) {
+                return false;
+            }
         }
         buffer_[w] = item;
         write_idx_.store(next_w, std::memory_order_release);
@@ -25,20 +34,30 @@ public:
 
     [[nodiscard]] bool Pop(T& item) noexcept {
         const std::size_t r = read_idx_.load(std::memory_order_relaxed);
-        if (r == write_idx_.load(std::memory_order_acquire)) {
-            return false;
+        if (r == cached_write_idx_) {
+            cached_write_idx_ = write_idx_.load(std::memory_order_acquire);
+            if (r == cached_write_idx_) {
+                return false;
+            }
         }
         item = buffer_[r];
-        read_idx_.store((r + 1) % Capacity, std::memory_order_release);
+        read_idx_.store((r + 1U) & kMask, std::memory_order_release);
         return true;
     }
 
-    [[nodiscard]] static constexpr std::size_t UsableCapacity() noexcept { return Capacity - 1; }
+    [[nodiscard]] static constexpr std::size_t UsableCapacity() noexcept { return Capacity - 1U; }
 
 private:
-    std::array<T, Capacity> buffer_{};
-    alignas(64) std::atomic<std::size_t> write_idx_{0};
-    alignas(64) std::atomic<std::size_t> read_idx_{0};
+    static constexpr std::size_t kMask = Capacity - 1U;
+    static constexpr std::size_t kCacheLine = 64;
+
+    alignas(kCacheLine) std::atomic<std::size_t> write_idx_{0};
+    std::size_t cached_read_idx_{0}; // Producer-only cache
+
+    alignas(kCacheLine) std::atomic<std::size_t> read_idx_{0};
+    std::size_t cached_write_idx_{0}; // Consumer-only cache
+
+    alignas(kCacheLine) std::array<T, Capacity> buffer_{};
 };
 
 } // namespace bbg

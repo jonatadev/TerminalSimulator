@@ -15,9 +15,9 @@ struct BlackScholesResult {
     double call_delta = 0.0;
     double put_delta = 0.0;
     double gamma = 0.0;
-    double vega = 0.0;        // per 1% volatility change
-    double call_theta = 0.0;  // per calendar day
-    double put_theta = 0.0;   // per calendar day
+    double vega = 0.0;       // per 1% volatility change
+    double call_theta = 0.0; // per calendar day
+    double put_theta = 0.0;  // per calendar day
 };
 
 [[nodiscard]] inline double NormalCDF(double x) noexcept {
@@ -70,67 +70,91 @@ struct TechnicalSeries {
     std::vector<double> rsi14;
 };
 
-[[nodiscard]] inline TechnicalSeries ComputeTechnicals(std::span<const double> prices) {
-    TechnicalSeries out;
-    const int n = static_cast<int>(prices.size());
-    const auto sz = static_cast<std::size_t>(n);
-    out.sma20.resize(sz, 0.0);
-    out.sma50.resize(sz, 0.0);
-    out.bb_upper.resize(sz, 0.0);
-    out.bb_lower.resize(sz, 0.0);
-    out.rsi14.resize(sz, 50.0);
+// O(N) sliding-window computation into caller-owned reusable buffers (zero allocations on steady-state).
+inline void ComputeTechnicalsInto(std::span<const double> prices, TechnicalSeries& out) {
+    const std::size_t n = prices.size();
+    out.sma20.resize(n);
+    out.sma50.resize(n);
+    out.bb_upper.resize(n);
+    out.bb_lower.resize(n);
+    out.rsi14.resize(n);
 
-    for (int i = 0; i < n; ++i) {
-        double s20 = 0.0;
-        int c20 = 0;
-        for (int j = std::max(0, i - 19); j <= i; ++j) {
-            s20 += prices[static_cast<std::size_t>(j)];
-            ++c20;
+    if (n == 0) {
+        return;
+    }
+
+    // Shift by prices[0] for numerically stable O(1) sliding variance (avoids catastrophic cancellation).
+    const double base = prices[0];
+    double sum20 = 0.0;
+    double sum20_sq = 0.0;
+    double sum50 = 0.0;
+    double gains14 = 0.0;
+    double losses14 = 0.0;
+
+    out.rsi14[0] = 50.0;
+
+    for (std::size_t i = 0; i < n; ++i) {
+        const double p = prices[i];
+        const double shifted = p - base;
+
+        // 20-period sliding SMA + Bollinger Bands (20, 2)
+        sum20 += shifted;
+        sum20_sq += shifted * shifted;
+        if (i >= 20U) {
+            const double old_s = prices[i - 20U] - base;
+            sum20 -= old_s;
+            sum20_sq -= old_s * old_s;
         }
-        const double mean20 = s20 / c20;
-        out.sma20[static_cast<std::size_t>(i)] = mean20;
+        const double c20 = static_cast<double>(std::min<std::size_t>(i + 1U, 20U));
+        const double mean20_shifted = sum20 / c20;
+        const double mean20 = base + mean20_shifted;
+        const double variance = std::max(0.0, (sum20_sq / c20) - (mean20_shifted * mean20_shifted));
+        const double stdev = std::sqrt(variance);
 
-        double var_sum = 0.0;
-        for (int j = std::max(0, i - 19); j <= i; ++j) {
-            const double d = prices[static_cast<std::size_t>(j)] - mean20;
-            var_sum += d * d;
+        out.sma20[i] = mean20;
+        out.bb_upper[i] = mean20 + 2.0 * stdev;
+        out.bb_lower[i] = mean20 - 2.0 * stdev;
+
+        // 50-period sliding SMA
+        sum50 += p;
+        if (i >= 50U) {
+            sum50 -= prices[i - 50U];
         }
-        const double stdev = std::sqrt(var_sum / c20);
-        out.bb_upper[static_cast<std::size_t>(i)] = mean20 + 2.0 * stdev;
-        out.bb_lower[static_cast<std::size_t>(i)] = mean20 - 2.0 * stdev;
+        const double c50 = static_cast<double>(std::min<std::size_t>(i + 1U, 50U));
+        out.sma50[i] = sum50 / c50;
 
-        double s50 = 0.0;
-        int c50 = 0;
-        for (int j = std::max(0, i - 49); j <= i; ++j) {
-            s50 += prices[static_cast<std::size_t>(j)];
-            ++c50;
-        }
-        out.sma50[static_cast<std::size_t>(i)] = s50 / c50;
-
-        if (i >= 1) {
-            double gains = 0.0;
-            double losses = 0.0;
-            const int start_k = std::max(1, i - 13);
-            const int count_k = i - start_k + 1;
-            for (int k = start_k; k <= i; ++k) {
-                const double diff =
-                    prices[static_cast<std::size_t>(k)] - prices[static_cast<std::size_t>(k - 1)];
-                if (diff >= 0.0) {
-                    gains += diff;
+        // 14-period sliding RSI
+        if (i >= 1U) {
+            const double diff = prices[i] - prices[i - 1U];
+            if (diff >= 0.0) {
+                gains14 += diff;
+            } else {
+                losses14 -= diff;
+            }
+            if (i >= 15U) {
+                const double old_diff = prices[i - 14U] - prices[i - 15U];
+                if (old_diff >= 0.0) {
+                    gains14 -= old_diff;
                 } else {
-                    losses -= diff;
+                    losses14 += old_diff;
                 }
             }
-            const double avg_g = gains / count_k;
-            const double avg_l = losses / count_k;
+            const double count_k = static_cast<double>(std::min<std::size_t>(i, 14U));
+            const double avg_g = std::max(0.0, gains14) / count_k;
+            const double avg_l = std::max(0.0, losses14) / count_k;
             if (avg_l < 1e-9) {
-                out.rsi14[static_cast<std::size_t>(i)] = (avg_g < 1e-9) ? 50.0 : 100.0;
+                out.rsi14[i] = (avg_g < 1e-9) ? 50.0 : 100.0;
             } else {
                 const double rs = avg_g / avg_l;
-                out.rsi14[static_cast<std::size_t>(i)] = 100.0 - (100.0 / (1.0 + rs));
+                out.rsi14[i] = 100.0 - (100.0 / (1.0 + rs));
             }
         }
     }
+}
+
+[[nodiscard]] inline TechnicalSeries ComputeTechnicals(std::span<const double> prices) {
+    TechnicalSeries out;
+    ComputeTechnicalsInto(prices, out);
     return out;
 }
 

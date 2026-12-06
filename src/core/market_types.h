@@ -1,10 +1,12 @@
 #pragma once
 
+#include "core/format_utils.h"
+
 #include <array>
 #include <cstdint>
-#include <cstdio>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <vector>
 
 namespace bbg {
@@ -67,6 +69,7 @@ struct TickEvent {
     double delta = 0.0;
     double abs_price = 0.0;
 };
+static_assert(std::is_trivially_copyable_v<TickEvent>, "TickEvent must be trivially copyable");
 
 struct RatePair {
     double value = 0.0;
@@ -80,12 +83,12 @@ struct RatePair {
 
     void RefreshCache(int val_dec, int chg_dec) noexcept {
         if (has_value) {
-            std::snprintf(cached_val.data(), cached_val.size(), "%.*f", val_dec, value);
+            (void)FormatFixed(cached_val.data(), cached_val.size(), value, val_dec, false);
         } else {
             cached_val[0] = '\0';
         }
         if (has_change) {
-            std::snprintf(cached_chg.data(), cached_chg.size(), "%+.*f", chg_dec, change);
+            (void)FormatFixed(cached_chg.data(), cached_chg.size(), change, chg_dec, true);
         } else {
             cached_chg[0] = '\0';
         }

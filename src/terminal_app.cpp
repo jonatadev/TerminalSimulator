@@ -1,5 +1,6 @@
 #include "terminal_app.h"
 #include "commands/command_parser.h"
+#include "core/format_utils.h"
 #include "core/time_utils.h"
 #include "export/report_exporter.h"
 #include "theme.h"
@@ -291,60 +292,26 @@ void TerminalApp::RenderBloombergKeyboardStrip() {
 void TerminalApp::RenderCommandAutocompletePopup() {
     if (!show_autocomplete_ || command_buf_[0] == '\0') return;
 
-    std::string query = command_buf_;
-    std::transform(query.begin(), query.end(), query.begin(), [](unsigned char c) {
-        return static_cast<char>(std::toupper(c));
-    });
-
-    struct Suggestion {
-        const char* cmd;
-        const char* category;
-        const char* desc;
-    };
-    static const Suggestion kCatalog[] = {
-        {"USSW",               "FUNCTION", "Swaps Markets: United States (Rates, Spreads, Futures, Swaptions)"},
-        {"FA",                 "FUNCTION", "Financial Analysis (Key Stats, I/S, B/S, C/F, Multiples)"},
-        {"GP",                 "FUNCTION", "Price Candlesticks (OHLC + Bollinger Bands + RSI 14 + Yield Curve)"},
-        {"ALLQ",               "FUNCTION", "All Quotes — Level 2 Market Maker Depth & Time/Sales"},
-        {"WEI",                "FUNCTION", "World Equity Indices Monitor (Americas, EMEA, APAC)"},
-        {"TOP",                "FUNCTION", "Top Bloomberg News & Intelligence Research Desk"},
-        {"OMON",               "FUNCTION", "Options Monitor — Real-Time Black-Scholes Greeks & Vol Smile"},
-        {"PORT",               "FUNCTION", "Portfolio Risk Analytics (P&L, VaR 95%, Sharpe) & EMSX Order Ticket"},
-        {"EMSX",               "FUNCTION", "Execution Management System — Live Buy/Sell Order Entry"},
-        {"IMAP",               "FUNCTION", "Intraday S&P 500 Sector Heatmap & Cross-Currency FXC Matrix"},
-        {"FXC",                "FUNCTION", "Cross-Currency 8x8 Live Spot FX Rates Matrix"},
-        {"QUAD",               "FUNCTION", "4-Panel (2x2) Multi-Screen Trading Launchpad"},
-        {"IB",                 "FUNCTION", "Instant Bloomberg Trader Chat & Block Trade Alerts"},
-        {"MCD US Equity FA",   "SECURITY", "McDonald's Corp — Financial Analysis & Live Quote"},
-        {"AAPL US Equity OMON","SECURITY", "Apple Inc — Black-Scholes Option Chain & Greeks"},
-        {"NVDA US Equity GP",  "SECURITY", "NVIDIA Corp — OHLC Candlesticks, Bollinger & RSI"},
-        {"BTCUSD Curncy GP",   "SECURITY", "Bitcoin / USD Spot — Live Binance HTTPS Feed & Candlesticks"}
-    };
+    const std::string_view query{command_buf_};
 
     ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.06f, 0.08f, 0.12f, 0.98f));
     ImGui::BeginChild("##AutocompleteBar", ImVec2(0, 74.0f), true);
     ImGui::TextColored(Colors::CyanBlue, "BLOOMBERG COMMAND AUTOCOMPLETE (Click any match or press Enter):");
     int shown = 0;
-    for (const auto& item : kCatalog) {
-        std::string c_up = item.cmd;
-        std::transform(c_up.begin(), c_up.end(), c_up.begin(), [](unsigned char c) {
-            return static_cast<char>(std::toupper(c));
-        });
-        std::string d_up = item.desc;
-        std::transform(d_up.begin(), d_up.end(), d_up.begin(), [](unsigned char c) {
-            return static_cast<char>(std::toupper(c));
-        });
-
-        if (c_up.find(query) != std::string::npos || d_up.find(query) != std::string::npos) {
+    for (const auto& item : bbg::commands::GetCommandCatalog()) {
+        if (bbg::commands::ContainsCaseInsensitive(item.cmd, query) ||
+            bbg::commands::ContainsCaseInsensitive(item.desc, query)) {
             ImGui::PushID(shown);
-            ImGui::TextColored(Colors::AmberBright, "[%-8s]", item.category);
+            ImGui::TextColored(Colors::AmberBright, "[%-8.*s]",
+                               static_cast<int>(item.category.size()), item.category.data());
             ImGui::SameLine(85.0f);
-            if (ImGui::Selectable(item.cmd, false, 0, ImVec2(170.0f, 16.0f))) {
+            if (ImGui::Selectable(item.cmd.data(), false, 0, ImVec2(170.0f, 16.0f))) {
                 ExecuteCommand(item.cmd);
                 command_buf_[0] = '\0';
             }
             ImGui::SameLine(270.0f);
-            ImGui::TextColored(Colors::TextMutedGrey, "%s", item.desc);
+            ImGui::TextColored(Colors::TextMutedGrey, "%.*s",
+                               static_cast<int>(item.desc.size()), item.desc.data());
             ImGui::PopID();
             if (++shown >= 3) break;
         }
@@ -883,25 +850,7 @@ void TerminalApp::RenderFATabsBar() {
 }
 
 static void FormatNumberWithCommas(char* buf, size_t sz, double val, int decimals) {
-    double abs_v = std::abs(val);
-    const char* sign = (val < 0.0) ? "-" : "";
-    if (abs_v >= 1000.0) {
-        long long whole = static_cast<long long>(abs_v);
-        double frac = abs_v - static_cast<double>(whole);
-        long long thousands = whole / 1000;
-        long long rem = whole % 1000;
-        if (thousands >= 1000) {
-            std::snprintf(buf, sz, "%s%lld,%03lld,%03lld.%0*lld",
-                sign, thousands / 1000, thousands % 1000, rem,
-                decimals, static_cast<long long>(std::round(frac * std::pow(10, decimals))));
-        } else {
-            std::snprintf(buf, sz, "%s%lld,%03lld.%0*lld",
-                sign, thousands, rem,
-                decimals, static_cast<long long>(std::round(frac * std::pow(10, decimals))));
-        }
-    } else {
-        std::snprintf(buf, sz, "%.*f", decimals, val);
-    }
+    (void)bbg::FormatNumberWithCommas(buf, sz, val, decimals);
 }
 
 void TerminalApp::RenderFASparklineModal() {
@@ -1198,9 +1147,14 @@ void TerminalApp::RenderScreenGP() {
     ImGui::Checkbox("RSI(14)", &gp_show_rsi_);
     ImGui::Separator();
 
-    int n = static_cast<int>(eq.price_history.size());
-    std::vector<double> xs(n);
-    for (int i = 0; i < n; ++i) xs[i] = static_cast<double>(i + 1);
+    const int n = static_cast<int>(eq.price_history.size());
+    if (static_cast<int>(gp_x_axis_cache_.size()) != n) {
+        gp_x_axis_cache_.resize(static_cast<std::size_t>(n));
+        for (int i = 0; i < n; ++i) {
+            gp_x_axis_cache_[static_cast<std::size_t>(i)] = static_cast<double>(i + 1);
+        }
+    }
+    const auto& xs = gp_x_axis_cache_;
 
     float plot_h = ImGui::GetContentRegionAvail().y;
     float main_ratio = gp_show_rsi_ ? 0.54f : 0.72f;
@@ -1460,21 +1414,34 @@ void TerminalApp::RenderScreenOMON() {
     ImGui::TextColored(Colors::AmberBright, "Days to Expiry:");
     ImGui::SameLine();
     ImGui::SetNextItemWidth(100.0f);
-    if (ImGui::SliderFloat("##OMONDTE", &omon_days_to_expiry_, 7.0f, 180.0f, "%.0f DTE")) {
-        sim_.RecomputeBlackScholesChain(eq, omon_days_to_expiry_, omon_risk_free_pct_ * 0.01);
-    }
+    ImGui::SliderFloat("##OMONDTE", &omon_days_to_expiry_, 7.0f, 180.0f, "%.0f DTE");
     ImGui::SameLine();
     ImGui::TextColored(Colors::AmberBright, "Risk-Free Rate:");
     ImGui::SameLine();
     ImGui::SetNextItemWidth(80.0f);
-    if (ImGui::SliderFloat("##OMONRFR", &omon_risk_free_pct_, 0.5f, 6.0f, "%.2f%%")) {
-        sim_.RecomputeBlackScholesChain(eq, omon_days_to_expiry_, omon_risk_free_pct_ * 0.01);
-    }
+    ImGui::SliderFloat("##OMONRFR", &omon_risk_free_pct_, 0.5f, 6.0f, "%.2f%%");
     ImGui::EndChild();
     ImGui::PopStyleColor();
 
-    // Recompute live with underlying price ticks
-    sim_.RecomputeBlackScholesChain(eq, omon_days_to_expiry_, omon_risk_free_pct_ * 0.01);
+    // Revision-invalidated Black-Scholes recomputation (zero redundant work between ticks)
+    const std::uint64_t rev = sim_.Revision();
+    const int eq_idx = sim_.GetActiveEquityIndex();
+    if (omon_cached_revision_ != rev || omon_cached_equity_idx_ != eq_idx ||
+        omon_cached_dte_ != omon_days_to_expiry_ || omon_cached_rfr_ != omon_risk_free_pct_) {
+        sim_.RecomputeBlackScholesChain(eq, omon_days_to_expiry_, omon_risk_free_pct_ * 0.01);
+        omon_strikes_cache_.clear();
+        omon_ivs_cache_.clear();
+        omon_strikes_cache_.reserve(eq.option_chain.size());
+        omon_ivs_cache_.reserve(eq.option_chain.size());
+        for (const auto& r : eq.option_chain) {
+            omon_strikes_cache_.push_back(r.strike);
+            omon_ivs_cache_.push_back(r.iv_pct);
+        }
+        omon_cached_revision_ = rev;
+        omon_cached_equity_idx_ = eq_idx;
+        omon_cached_dte_ = omon_days_to_expiry_;
+        omon_cached_rfr_ = omon_risk_free_pct_;
+    }
 
     float avail_w = ImGui::GetContentRegionAvail().x;
     float avail_h = ImGui::GetContentRegionAvail().y;
@@ -1534,15 +1501,12 @@ void TerminalApp::RenderScreenOMON() {
     ImGui::Separator();
     if (ImPlot::BeginPlot("##VolSmilePlot", ImVec2(-1, -1))) {
         ImPlot::SetupAxes("Strike Price ($)", "Implied Volatility (%)");
-        std::vector<double> strikes, ivs;
-        for (const auto& r : eq.option_chain) {
-            strikes.push_back(r.strike);
-            ivs.push_back(r.iv_pct);
-        }
         ImPlot::SetNextLineStyle(Colors::AmberBright, 2.4f);
-        ImPlot::PlotLine("IV Smile", strikes.data(), ivs.data(), static_cast<int>(strikes.size()));
+        ImPlot::PlotLine("IV Smile", omon_strikes_cache_.data(), omon_ivs_cache_.data(),
+                         static_cast<int>(omon_strikes_cache_.size()));
         ImPlot::SetNextMarkerStyle(ImPlotMarker_Circle, 5.0f, Colors::CyanBlue, IMPLOT_AUTO, Colors::CyanBlue);
-        ImPlot::PlotScatter("Strikes", strikes.data(), ivs.data(), static_cast<int>(strikes.size()));
+        ImPlot::PlotScatter("Strikes", omon_strikes_cache_.data(), omon_ivs_cache_.data(),
+                            static_cast<int>(omon_strikes_cache_.size()));
         ImPlot::EndPlot();
     }
     ImGui::EndChild();
