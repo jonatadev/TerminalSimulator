@@ -70,21 +70,25 @@ endif()
 bbg_apply_strict_flags(bbg_core)
 
 # ---------------------------------------------------------------------------
-# Desktop GUI Application (Dear ImGui + ImPlot + GLFW + OpenGL 3.3)
+# Desktop / WebAssembly GUI Application (Dear ImGui + ImPlot + GLFW + OpenGL/WebGL2)
 # ---------------------------------------------------------------------------
 if(BBG_BUILD_GUI)
-    set(GLFW_BUILD_DOCS OFF CACHE BOOL "" FORCE)
-    set(GLFW_BUILD_TESTS OFF CACHE BOOL "" FORCE)
-    set(GLFW_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
-    set(GLFW_INSTALL OFF CACHE BOOL "" FORCE)
+    if(NOT EMSCRIPTEN)
+        set(GLFW_BUILD_DOCS OFF CACHE BOOL "" FORCE)
+        set(GLFW_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+        set(GLFW_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+        set(GLFW_INSTALL OFF CACHE BOOL "" FORCE)
 
-    FetchContent_Declare(
-        glfw
-        GIT_REPOSITORY https://github.com/glfw/glfw.git
-        GIT_TAG 3.4
-        GIT_SHALLOW TRUE
-    )
-    FetchContent_MakeAvailable(glfw)
+        FetchContent_Declare(
+            glfw
+            GIT_REPOSITORY https://github.com/glfw/glfw.git
+            GIT_TAG 3.4
+            GIT_SHALLOW TRUE
+        )
+        FetchContent_MakeAvailable(glfw)
+
+        find_package(OpenGL REQUIRED)
+    endif()
 
     FetchContent_Declare(
         imgui
@@ -102,8 +106,6 @@ if(BBG_BUILD_GUI)
     )
     FetchContent_MakeAvailable(implot)
 
-    find_package(OpenGL REQUIRED)
-
     add_library(bbg_imgui_implot STATIC
         ${imgui_SOURCE_DIR}/imgui.cpp
         ${imgui_SOURCE_DIR}/imgui_draw.cpp
@@ -119,7 +121,11 @@ if(BBG_BUILD_GUI)
         ${imgui_SOURCE_DIR}/backends
         ${implot_SOURCE_DIR}
     )
-    target_link_libraries(bbg_imgui_implot PUBLIC glfw OpenGL::GL)
+    if(EMSCRIPTEN)
+        target_compile_options(bbg_imgui_implot PUBLIC -sUSE_GLFW=3)
+    else()
+        target_link_libraries(bbg_imgui_implot PUBLIC glfw OpenGL::GL)
+    endif()
 
     add_executable(bloomberg_terminal
         src/main.cpp
@@ -141,7 +147,21 @@ if(BBG_BUILD_GUI)
     )
     bbg_apply_strict_flags(bloomberg_terminal)
 
-    if(WIN32)
+    if(EMSCRIPTEN)
+        set_target_properties(bloomberg_terminal PROPERTIES
+            OUTPUT_NAME "index"
+            SUFFIX ".html"
+        )
+        target_link_options(bloomberg_terminal PRIVATE
+            -sUSE_GLFW=3
+            -sUSE_WEBGL2=1
+            -sFULL_ES3=1
+            -sALLOW_MEMORY_GROWTH=1
+            -sINITIAL_MEMORY=67108864
+            -sSTACK_SIZE=2097152
+            "--shell-file=${CMAKE_CURRENT_SOURCE_DIR}/web/shell.html"
+        )
+    elseif(WIN32)
         target_link_libraries(bloomberg_terminal PRIVATE gdi32 dwmapi)
         if(MINGW)
             target_link_options(bloomberg_terminal PRIVATE -static -static-libgcc -static-libstdc++)

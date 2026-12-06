@@ -1,0 +1,71 @@
+name: GitHub Pages (WebAssembly)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build WebAssembly (Emscripten)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Emscripten SDK
+        uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: 4.0.6
+
+      - name: Install Ninja
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ninja-build
+
+      - name: Configure WebAssembly (C++23, -Werror)
+        run: |
+          emcmake cmake -B build-web -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DBBG_WARNINGS_AS_ERRORS=ON \
+            -DBBG_BUILD_GUI=ON \
+            -DBBG_BUILD_TESTS=OFF \
+            -DBBG_BUILD_BENCHMARKS=OFF
+
+      - name: Build WebAssembly
+        run: cmake --build build-web --parallel
+
+      - name: Stage Pages Artifact
+        run: |
+          mkdir -p build-web/dist
+          cp build-web/index.html build-web/index.js build-web/index.wasm build-web/dist/
+          touch build-web/dist/.nojekyll
+
+      - name: Upload Pages Artifact
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: build-web/dist
+
+  deploy:
+    name: Deploy to GitHub Pages
+    if: github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

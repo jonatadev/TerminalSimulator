@@ -11,6 +11,7 @@
 #include <expected>
 #include <memory>
 #include <mutex>
+#include <random>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -105,8 +106,11 @@ public:
     [[nodiscard]] double RealizedPnlUsd() const noexcept { return realized_pnl_usd_; }
 
 private:
+    void EmitSimulatedTickBatch(std::mt19937& rng) noexcept;
+#if !defined(__EMSCRIPTEN__)
     void WorkerLoop(std::stop_token stoken);
     void PollLiveWebQuotes();
+#endif
 
     std::vector<USSWTenorRow> ussw_rows_;
     std::vector<IndexBannerItem> indices_;
@@ -136,9 +140,14 @@ private:
     SPSCRingBuffer<TickEvent, 1024> tick_queue_;
     mutable std::mutex status_mutex_;
     std::string last_web_feed_status_ = "SIM + LIVE REST READY";
+#if defined(__EMSCRIPTEN__)
+    std::mt19937 wasm_rng_{42};
+    float wasm_tick_accum_s_ = 0.0f;
+#else
     std::mutex worker_sleep_mutex_;
     std::condition_variable_any worker_sleep_cv_;
     std::jthread worker_thread_;
+#endif
 };
 
 } // namespace bbg
