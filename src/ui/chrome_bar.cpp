@@ -3,6 +3,7 @@
 #include "commands/command_parser.h"
 #include "imgui.h"
 #include "theme.h"
+#include "ui/screen_registry.h"
 
 #include <algorithm>
 #include <array>
@@ -40,22 +41,15 @@ void RenderSecurityAndFunctionCombos(MarketSimulator& sim, AppState& state) {
     }
 
     ImGui::SameLine(0, 3);
-    constexpr std::array<const char*, 10> kFuncNames = {"USSW", "FA",   "GP",   "ALLQ", "WEI",
-                                                         "TOP",  "OMON", "PORT", "IMAP", "QUAD"};
-    constexpr std::array<const char*, 10> kFuncLabels = {
-        "USSW - US Swaps & Rates",      "FA   - Financial Analysis",
-        "GP   - Candles, BB, RSI & Curve", "ALLQ - Level 2 Order Book",
-        "WEI  - World Equity Indices",  "TOP  - Live News & Research",
-        "OMON - Options & Black-Scholes", "PORT - Portfolio & EMSX Trading",
-        "IMAP - S&P Heatmap & FX Matrix", "QUAD - 4-Panel Launchpad (2x2)",
-    };
-    const int cur_fn = static_cast<int>(state.current_screen);
+    const auto screens = GetScreenRegistry();
+    const auto* active_desc = FindScreenDescriptor(state.current_screen);
+    const char* active_short_name = (active_desc != nullptr) ? active_desc->short_name : "USSW";
     ImGui::SetNextItemWidth(66.0f);
-    if (ImGui::BeginCombo("##FuncCombo", kFuncNames[static_cast<std::size_t>(cur_fn)])) {
+    if (ImGui::BeginCombo("##FuncCombo", active_short_name)) {
         ImGui::PushStyleColor(ImGuiCol_Text, Colors::TextWhite);
-        for (int i = 0; i < commands::kScreenCount; ++i) {
-            if (ImGui::Selectable(kFuncLabels[static_cast<std::size_t>(i)], cur_fn == i)) {
-                state.current_screen = static_cast<ScreenId>(i);
+        for (const auto& desc : screens) {
+            if (ImGui::Selectable(desc.menu_label, state.current_screen == desc.id)) {
+                state.current_screen = desc.id;
             }
         }
         ImGui::PopStyleColor();
@@ -66,9 +60,9 @@ void RenderSecurityAndFunctionCombos(MarketSimulator& sim, AppState& state) {
     ImGui::SetNextItemWidth(155.0f);
     if (ImGui::BeginCombo("##RelatedMenu", "Related Functions Menu")) {
         ImGui::PushStyleColor(ImGuiCol_Text, Colors::AmberBright);
-        for (int i = 0; i < commands::kScreenCount; ++i) {
-            if (ImGui::Selectable(kFuncLabels[static_cast<std::size_t>(i)])) {
-                state.current_screen = static_cast<ScreenId>(i);
+        for (const auto& desc : screens) {
+            if (ImGui::Selectable(desc.menu_label)) {
+                state.current_screen = desc.id;
             }
         }
         ImGui::Separator();
@@ -87,29 +81,19 @@ void RenderSecurityAndFunctionCombos(MarketSimulator& sim, AppState& state) {
 }
 
 void RenderQuickFunctionButtons(AppState& state) {
-    struct QuickEntry {
-        const char* label;
-        ScreenId id;
-    };
-    constexpr std::array<QuickEntry, 10> kQuick = {{
-        {"F1:USSW", ScreenId::UsswSwaps},    {"F2:FA", ScreenId::FaFinancials},
-        {"F3:GP", ScreenId::GpChartCurve},   {"F4:ALLQ", ScreenId::AllqOrderBook},
-        {"F5:WEI", ScreenId::WeiWorldIndex}, {"F6:TOP", ScreenId::TopNewsDesk},
-        {"F7:OMON", ScreenId::OmonOptions},  {"F8:PORT", ScreenId::PortEmsxTrade},
-        {"F9:IMAP", ScreenId::ImapHeatmap},  {"F10:QUAD", ScreenId::QuadLaunchpad},
-    }};
+    const auto screens = GetScreenRegistry();
 
     ImGui::SameLine(0, 6);
-    for (std::size_t i = 0; i < kQuick.size(); ++i) {
+    for (std::size_t i = 0; i < screens.size(); ++i) {
         if (i > 0) {
             ImGui::SameLine(0, 2);
         }
-        const bool active = (state.current_screen == kQuick[i].id);
+        const bool active = (state.current_screen == screens[i].id);
         ImGui::PushStyleColor(ImGuiCol_Button,
                               active ? Colors::AmberHeaderBg : ImVec4(0.18f, 0.20f, 0.24f, 1.0f));
         ImGui::PushStyleColor(ImGuiCol_Text, active ? Colors::TextBlack : Colors::AmberBright);
-        if (ImGui::Button(kQuick[i].label, ImVec2(0, 20))) {
-            state.current_screen = kQuick[i].id;
+        if (ImGui::Button(screens[i].quick_label, ImVec2(0, 20))) {
+            state.current_screen = screens[i].id;
         }
         ImGui::PopStyleColor(2);
     }

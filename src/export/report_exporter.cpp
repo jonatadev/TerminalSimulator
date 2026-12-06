@@ -2,16 +2,17 @@
 
 #include "core/crc32.h"
 
-#include <cstdio>
 #include <fstream>
 #include <sstream>
 #include <string>
 
 namespace bbg::export_engine {
 
-namespace {
+std::string CsvReportFormatter::BuildFilename(const EquityProfile& eq) const {
+    return eq.ticker + "_Financial_Analysis_" + std::string(suffix_) + ".csv";
+}
 
-[[nodiscard]] std::string BuildCsvPayload(const EquityProfile& eq) {
+std::string CsvReportFormatter::FormatPayload(const EquityProfile& eq) const {
     std::ostringstream out;
     out << "Metric,FY 2011,FY 2012,FY 2013,FY 2014,FY 2015,Current/LTM,FY 2016 Est\n";
     for (const auto& row : eq.fa_rows) {
@@ -27,7 +28,11 @@ namespace {
     return out.str();
 }
 
-[[nodiscard]] std::string BuildHtmlPayload(const EquityProfile& eq) {
+std::string HtmlReportFormatter::BuildFilename(const EquityProfile& eq) const {
+    return eq.ticker + "_Bloomberg_Report.html";
+}
+
+std::string HtmlReportFormatter::FormatPayload(const EquityProfile& eq) const {
     std::ostringstream out;
     out << "<html><head><title>" << eq.full_name << " - FA Report</title>"
         << "<style>body{background:#000;color:#f59e24;font-family:Consolas,monospace;padding:20px;}"
@@ -52,26 +57,29 @@ namespace {
     return out.str();
 }
 
-} // namespace
+std::unique_ptr<IReportFormatter> CreateReportFormatter(ExportFormat format) {
+    switch (format) {
+    case ExportFormat::Csv:
+        return std::make_unique<CsvReportFormatter>("CSV");
+    case ExportFormat::Xltp:
+        return std::make_unique<CsvReportFormatter>("XLTP");
+    case ExportFormat::Html:
+        return std::make_unique<HtmlReportFormatter>();
+    }
+    return std::make_unique<CsvReportFormatter>("CSV");
+}
 
-std::expected<ExportResult, ExportError> ExportFinancialAnalysis(
-    const EquityProfile& eq, ExportFormat format, const std::filesystem::path& output_dir) {
+std::expected<ExportResult, ExportError> ExportWithFormatter(
+    const EquityProfile& eq, const IReportFormatter& formatter,
+    const std::filesystem::path& output_dir) {
     std::error_code ec;
     std::filesystem::create_directories(output_dir, ec);
     if (ec) {
         return std::unexpected(ExportError::DirectoryCreationFailed);
     }
 
-    std::string filename;
-    std::string payload;
-    if (format == ExportFormat::Csv || format == ExportFormat::Xltp) {
-        const char* suffix = (format == ExportFormat::Csv) ? "CSV" : "XLTP";
-        filename = eq.ticker + "_Financial_Analysis_" + suffix + ".csv";
-        payload = BuildCsvPayload(eq);
-    } else {
-        filename = eq.ticker + "_Bloomberg_Report.html";
-        payload = BuildHtmlPayload(eq);
-    }
+    const std::string filename = formatter.BuildFilename(eq);
+    const std::string payload = formatter.FormatPayload(eq);
 
     const std::filesystem::path target_path = output_dir / filename;
     std::ofstream out(target_path, std::ios::binary | std::ios::trunc);
@@ -93,6 +101,12 @@ std::expected<ExportResult, ExportError> ExportFinancialAnalysis(
     result.crc32 = Crc32(payload);
     result.bytes_written = payload.size();
     return result;
+}
+
+std::expected<ExportResult, ExportError> ExportFinancialAnalysis(
+    const EquityProfile& eq, ExportFormat format, const std::filesystem::path& output_dir) {
+    const auto formatter = CreateReportFormatter(format);
+    return ExportWithFormatter(eq, *formatter, output_dir);
 }
 
 } // namespace bbg::export_engine

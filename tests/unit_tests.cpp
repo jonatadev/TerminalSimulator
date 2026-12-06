@@ -327,6 +327,39 @@ TEST_SUITE("FeedAndExport") {
 
         std::filesystem::remove_all(tmp_dir, ec);
     }
+
+    TEST_CASE("ExportWithFormatter accepts custom IReportFormatter strategy (OCP)") {
+        class JsonSummaryFormatter final : public bbg::export_engine::IReportFormatter {
+        public:
+            [[nodiscard]] std::string BuildFilename(const bbg::EquityProfile& eq) const override {
+                return eq.ticker + "_summary.json";
+            }
+            [[nodiscard]] std::string FormatPayload(const bbg::EquityProfile& eq) const override {
+                return std::string(R"({"ticker":")") + eq.ticker + R"("})";
+            }
+        };
+
+        bbg::MarketSimulator sim(std::make_unique<FakeFeedClient>());
+        sim.SetLiveTicksEnabled(false);
+        sim.SetLiveWebApiEnabled(false);
+
+        const auto tmp_dir = std::filesystem::temp_directory_path() / "bbg_doctest_custom_export";
+        std::error_code ec;
+        std::filesystem::remove_all(tmp_dir, ec);
+
+        const JsonSummaryFormatter formatter;
+        const auto res =
+            bbg::export_engine::ExportWithFormatter(sim.GetActiveEquity(), formatter, tmp_dir);
+        REQUIRE(res.has_value());
+        CHECK(res->file_path.filename().string() == sim.GetActiveEquity().ticker + "_summary.json");
+
+        const std::string expected_payload =
+            std::string(R"({"ticker":")") + sim.GetActiveEquity().ticker + R"("})";
+        CHECK(res->bytes_written == expected_payload.size());
+        CHECK(res->crc32 == bbg::Crc32(expected_payload));
+
+        std::filesystem::remove_all(tmp_dir, ec);
+    }
 }
 
 TEST_SUITE("CommandsAndSimulator") {

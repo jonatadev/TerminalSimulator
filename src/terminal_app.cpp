@@ -4,14 +4,8 @@
 #include "imgui.h"
 #include "theme.h"
 #include "ui/chrome_bar.h"
-#include "ui/screen_fa.h"
-#include "ui/screen_gp.h"
-#include "ui/screen_imap_fxc.h"
-#include "ui/screen_market_views.h"
-#include "ui/screen_omon.h"
-#include "ui/screen_port_emsx.h"
 #include "ui/screen_quad_ib.h"
-#include "ui/screen_ussw.h"
+#include "ui/screen_registry.h"
 
 #include <string>
 
@@ -57,16 +51,11 @@ void TerminalApp::ExecuteCommand(std::string_view raw_cmd) {
 }
 
 void TerminalApp::HandleGlobalShortcuts() {
-    if (ImGui::IsKeyPressed(ImGuiKey_F1)) state_.current_screen = ScreenId::UsswSwaps;
-    if (ImGui::IsKeyPressed(ImGuiKey_F2)) state_.current_screen = ScreenId::FaFinancials;
-    if (ImGui::IsKeyPressed(ImGuiKey_F3)) state_.current_screen = ScreenId::GpChartCurve;
-    if (ImGui::IsKeyPressed(ImGuiKey_F4)) state_.current_screen = ScreenId::AllqOrderBook;
-    if (ImGui::IsKeyPressed(ImGuiKey_F5)) state_.current_screen = ScreenId::WeiWorldIndex;
-    if (ImGui::IsKeyPressed(ImGuiKey_F6)) state_.current_screen = ScreenId::TopNewsDesk;
-    if (ImGui::IsKeyPressed(ImGuiKey_F7)) state_.current_screen = ScreenId::OmonOptions;
-    if (ImGui::IsKeyPressed(ImGuiKey_F8)) state_.current_screen = ScreenId::PortEmsxTrade;
-    if (ImGui::IsKeyPressed(ImGuiKey_F9)) state_.current_screen = ScreenId::ImapHeatmap;
-    if (ImGui::IsKeyPressed(ImGuiKey_F10)) state_.current_screen = ScreenId::QuadLaunchpad;
+    for (const auto& desc : bbg::ui::GetScreenRegistry()) {
+        if (ImGui::IsKeyPressed(desc.shortcut_key)) {
+            state_.current_screen = desc.id;
+        }
+    }
 
     if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_L)) {
         state_.command_bar.focus_requested = true;
@@ -82,17 +71,9 @@ void TerminalApp::RenderActiveScreen() {
     const auto on_export = [this](bbg::export_engine::ExportFormat fmt) {
         ExportCurrentViewToFile(fmt);
     };
-    switch (state_.current_screen) {
-    case ScreenId::UsswSwaps:     bbg::ui::RenderScreenUSSW(sim_); break;
-    case ScreenId::FaFinancials:  bbg::ui::RenderScreenFA(sim_, state_, on_export); break;
-    case ScreenId::GpChartCurve:  bbg::ui::RenderScreenGP(sim_, state_); break;
-    case ScreenId::AllqOrderBook: bbg::ui::RenderScreenALLQ(sim_); break;
-    case ScreenId::WeiWorldIndex: bbg::ui::RenderScreenWEI(sim_); break;
-    case ScreenId::TopNewsDesk:   bbg::ui::RenderScreenTOP(sim_, state_); break;
-    case ScreenId::OmonOptions:   bbg::ui::RenderScreenOMON(sim_, state_); break;
-    case ScreenId::PortEmsxTrade: bbg::ui::RenderScreenPORT(sim_, state_); break;
-    case ScreenId::ImapHeatmap:   bbg::ui::RenderScreenIMAP(sim_, state_); break;
-    case ScreenId::QuadLaunchpad: bbg::ui::RenderScreenQUAD(sim_, state_, on_export); break;
+    if (const auto* desc = bbg::ui::FindScreenDescriptor(state_.current_screen);
+        desc != nullptr && desc->render_fn != nullptr) {
+        desc->render_fn(sim_, state_, on_export);
     }
 }
 
