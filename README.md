@@ -1,69 +1,158 @@
-# Bloomberg Professional Terminal Clone v3.0 (C++20 / ImGui / ImPlot / OpenGL3)
+# Bloomberg Professional Terminal Simulator (C++23 / ImGui / ImPlot / OpenGL3 / WebAssembly)
 
-Aplicação desktop institucional multiplataforma (**Windows** e **Linux**) escrita em **C++20 moderno**, seguindo as **[ISO C++ Core Guidelines](https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines)** e acelerada por GPU (**Dear ImGui + ImPlot + GLFW + OpenGL 3.3**). Replica fielmente o visual, a paleta de cores, a tipografia monoespaçada e as ferramentas quantitativas do **Bloomberg Terminal**.
+[![CI](https://github.com/jonatadev/TerminalSimulator/actions/workflows/ci.yml/badge.svg)](https://github.com/jonatadev/TerminalSimulator/actions/workflows/ci.yml)
+[![GitHub Pages (WASM)](https://github.com/jonatadev/TerminalSimulator/actions/workflows/pages.yml/badge.svg)](https://jonatadev.github.io/TerminalSimulator/)
+[![C++23](https://img.shields.io/badge/C%2B%2B-23-00599C?logo=cplusplus)](https://en.cppreference.com/w/cpp/23)
+[![License: MIT](https://img.shields.io/badge/License-MIT-F59E24.svg)](LICENSE)
 
-> Consulte também a **[Documentação Completa de Bibliotecas e Arquitetura (`DOCS.md`)](file:///e:/Imagens/CodeSignal/CV/Google%20Antigravity/TerminalCopy/DOCS.md)**.
+A cross-platform institutional **Bloomberg Terminal Simulator** written in **ISO C++23** and GPU-accelerated with **Dear ImGui**, **ImPlot**, **GLFW**, and **OpenGL 3.3 / WebGL2**. Built with a decoupled headless domain engine (`bbg_core`), lock-free SPSC market tick transport, zero-allocation hot paths, `std::expected` error handling, `doctest` + Sanitizers (`ASan`/`UBSan`/`TSan`), `clang-tidy`, and reproducible **Google Benchmark** micro-benchmarks.
 
----
-
-## Bibliotecas Utilizadas
-
-| Biblioteca | Versão | Finalidade |
-| :--- | :--- | :--- |
-| **Dear ImGui** | `v1.91.5-docking` | Interface gráfica Immediate-Mode de alta densidade, tabelas financeiras, menus vermelhos, popups e *Docking*. |
-| **ImPlot** | `v0.16` | Gráficos financeiros acelerados por GPU: Candlesticks OHLC, Bandas de Bollinger, RSI(14), Volume, Curva de Juros US Swaps, Sparklines e *Volatility Smile*. |
-| **GLFW** | `3.4` | Gerenciamento multiplataforma de janelas (Win32 / X11 / Wayland), contexto OpenGL 3.3 e loop de eventos com economia de CPU/GPU (`glfwWaitEventsTimeout`). |
-| **OpenGL 3.3 Core** | Nativo OS | Renderização por hardware de baixa latência. |
-| **WinHTTP** | Nativo Windows | Feed HTTPS em tempo real buscando cotações spot de `BTCUSDT` na API pública da Binance em background. |
-| **C++20 Standard Library** | ISO C++20 | `std::jthread`, `std::stop_token`, `std::atomic` (fila Lock-Free SPSC alinhada em `alignas(64)`), `std::span`, `std::string_view`, `<numbers>`, `<filesystem>`. |
+> **Live Browser Demo (WebAssembly + WebGL2):** [**Launch TerminalSimulator on GitHub Pages**](https://jonatadev.github.io/TerminalSimulator/)
+>
+> For deep technical notes on design patterns and dependencies, see **[DOCS.md](DOCS.md)**.
 
 ---
 
-## As 10 Telas e Funções Implementadas (`F1` a `F10` + `IB Chat`)
+## Visual Preview
 
-1. **`F1: USSW <GO>` — Swaps Markets: United States**
-   - Réplica exata da tela de Swaps americanos: barra vermelha `97) Regions` / `98) Settings`, matrizes `GV Ask/Chg`, `Swp/Govt`, `Swap Mid`, `FNMA`, `FHLMC` (`2Y` a `30Y`) com **flash verde/vermelho em tempo real**, 4 cartões de índices (`DJIA`, `S&P 500`, `CCMP`, `BE500`), `Cash Market` (`LIBOR`, `Fed Funds`, `O/N Repo`, `SOFR`), `Active Futures` e matriz `Swaption`.
-2. **`F2: FA <GO>` — Financial Analysis + Bloomberg News**
-   - Réplica exata da tela de Análise Financeira (`MCD`, `AAPL`, `NVDA`, `MSFT`, `PETR4`, `BTC`): faixa de cotação ao vivo, menu vermelho `97) Output` (**com exportação real para `.csv` e `.html`** na pasta `exports/`), filtros `Periodicity` e `Currency` (`USD`, `EUR`, `BRL`), controle de `Zoom` (`75%`–`140%`), **ícones azuis `[||]` clicáveis que abrem o gráfico histórico da métrica**, e painel inferior de notícias (`BN` / `BFW`) + `Bloomberg Intelligence (BIP)`.
-3. **`F3: GP <GO>` — Candlesticks OHLC + Bollinger Bands + RSI(14) + Curva de Juros**
-   - Candlesticks OHLC reais com pavio, `SMA 20`, `SMA 50`, `Bollinger Bands (20,2)` sombreadas, sub-gráfico `RSI(14)`, barras de `Volume`, *Crosshair* com tooltip OHLCV e Curva de Juros US Swaps ao vivo.
-4. **`F4: ALLQ <GO>` — Level 2 Market Maker Order Book & Time/Sales (`QR`)**
-   - Livro de ofertas nível 2 por Market Maker (`NSDQ`, `ARCA`, `BATS`, `EDGX`, `NYSE`, `IEXG`) e fita de negócios em tempo real.
-5. **`F5: WEI <GO>` — World Equity Indices Monitor**
-   - Monitor global de bolsas (Américas, Europa/EMEA e Ásia-Pacífico).
-6. **`F6: TOP <GO>` — Bloomberg Live News & Intelligence Desk**
-   - Central de notícias em tempo real com leitor completo de artigos.
-7. **`F7: OMON <GO>` — Options Monitor & Calculadora Black-Scholes em Tempo Real**
-   - Grade de Calls e Puts com preço teórico Black-Scholes e Gregas (`Delta`, `Gamma`, `Vega`, `Theta`, `IV %`) recalculadas ao vivo + gráfico de **Implied Volatility Smile (`OVDV`)**.
-8. **`F8: PORT / EMSX <GO>` — Portfolio Risk Analytics & Boleta de Execução de Ordens**
-   - Cálculo de `NAV`, `Unrealized/Intraday/Realized P&L`, `1D VaR (95%)`, `Sharpe Ratio` e boleta `EMSX` funcional para comprar/vender ativos (`MKT` ou `LMT`) com atualização instantânea da carteira e do `Execution Blotter`.
-9. **`F9: IMAP / FXC <GO>` — S&P 500 Sector Heatmap & Matriz Cambial 8x8**
-   - Mapa de calor interativo por setores do S&P 500 + matriz cruzada ao vivo de 8 moedas (`USD`, `EUR`, `JPY`, `GBP`, `CHF`, `CAD`, `AUD`, `BRL`).
-10. **`F10: QUAD <GO>` — 4-Panel (2x2) Institutional Launchpad + `IB Chat`**
-    - Exibe simultaneamente 4 telas (`USSW`, `FA`, `GP` e `ALLQ`) em grade 2x2 + janela de chat **Instant Bloomberg (`IB`)** com alertas automáticos de ordens e blocos.
+### `F3: GP <GO>` — OHLC Candlesticks, Bollinger Bands, RSI(14), Volume & Live US Yield Curve (Running in Browser via WebAssembly / WebGL2)
+![F3 GP Live WebAssembly Preview](docs/assets/terminal-gp-wasm-preview.png)
+
+### `F10: QUAD <GO>` — 4-Panel (2x2) Institutional Launchpad (`USSW` / `FA` / `GP` / `ALLQ`)
+![F10 QUAD Launchpad Preview](docs/assets/terminal-quad-preview.png)
 
 ---
 
-## Como Executar, Compilar e Testar
+## Architecture (C4 Level 3 — Component Diagram)
 
-### 1. Executar no Windows
-```powershell
-.\build\bloomberg_terminal.exe
+```mermaid
+flowchart TB
+    subgraph Host["Platform Host (Desktop OpenGL 3.3 / Emscripten WebGL2)"]
+        Main["src/main.cpp\nGLFW Event Loop / emscripten_set_main_loop"]
+        Theme["src/theme.{h,cpp}\nBloomberg Color Palette & ImGui Style"]
+    end
+
+    subgraph UI["Modular UI Layer (src/ui/ — namespace bbg::ui)"]
+        App["TerminalApp Coordinator\nsrc/terminal_app.{h,cpp}"]
+        State["AppState Structs\nsrc/ui/app_state.h"]
+        Chrome["Chrome & Command Bar\nsrc/ui/chrome_bar.{h,cpp}"]
+        Views["10 Screen Views (F1–F10 + IB)\nUSSW | FA | GP | ALLQ | WEI | TOP | OMON | PORT | IMAP | QUAD"]
+    end
+
+    subgraph Core["Headless Domain Engine (bbg_core — Zero GUI Dependencies)"]
+        Cmd["Command Parser\nsrc/commands/command_parser.{h,cpp}"]
+        Sim["MarketSimulator\nsrc/market/market_simulator.{h,cpp}"]
+        Seed["Market Data Seed\nsrc/market/market_data_seed.{h,cpp}"]
+        SPSC["Lock-Free SPSCRingBuffer\nsrc/core/spsc_ring_buffer.h"]
+        Quant["QuantMath (Black-Scholes & O(N) Technicals)\nsrc/quant/quant_math.h"]
+        Fmt["Zero-Alloc Formatters & CRC32\nsrc/core/format_utils.h | crc32.h | time_utils.h"]
+        Feed["IMarketFeedClient (WinHTTP / Mock)\nsrc/feed/binance_feed_client.cpp"]
+        Export["ReportExporter (CSV / XLTP / HTML + CRC32)\nsrc/export/report_exporter.{h,cpp}"]
+    end
+
+    Ext["Binance Public REST API\n(BTCUSDT Spot HTTPS)"]
+    Disk["Local Filesystem\n(exports/*.csv, *.html)"]
+
+    Main --> App
+    Main --> Theme
+    App --> State
+    App --> Chrome
+    App --> Views
+    Chrome --> Cmd
+    Views --> Sim
+    Views --> Fmt
+    App --> Export
+    Sim --> Seed
+    Sim --> SPSC
+    Sim --> Quant
+    Sim --> Feed
+    Feed -.-> Ext
+    Export -.-> Disk
 ```
 
-### 2. Recompilar e Rodar a Suíte de Testes (`CTest`) no Windows
-```powershell
-$env:PATH = "C:\msys64\ucrt64\bin;C:\msys64\usr\bin;" + $env:PATH
-cmake -B build -G "MinGW Makefiles" -DCMAKE_BUILD_TYPE=Release
-cmake --build build -j 8
-ctest --test-dir build --output-on-failure -V
-```
+---
 
-### 3. Compilar e Testar no Linux (Ubuntu / Debian)
+## Implemented Screens & Functions (`F1`–`F10` + `IB Chat`)
+
+1. **`F1: USSW <GO>` — Swaps Markets: United States**: Live swap spreads (`2Y`–`30Y`) with green/red flash ticks, index cards (`DJIA`, `S&P 500`, `CCMP`, `BE500`), Cash Market (`LIBOR`, `Fed Funds`, `O/N Repo`, `SOFR`), Active Futures, and Swaption volatility matrix.
+2. **`F2: FA <GO>` — Financial Analysis**: Multi-year fundamentals (`MCD`, `AAPL`, `NVDA`, `MSFT`, `PETR4`, `BTC`), live quote strip, `97) Output` real `.csv` / `.html` export with CRC32 integrity verification, Periodicity/Currency/Zoom controls, clickable metric trendline modals, and Bloomberg News (`BN` / `BFW` / `BIP`).
+3. **`F3: GP <GO>` — OHLC Candlesticks & Live Yield Curve**: Custom ImPlot OHLC candlesticks, `SMA(20/50)`, shaded `Bollinger Bands (20,2)`, `RSI(14)`, Volume bars, OHLCV crosshair tooltip, and live US Treasury/Swap yield curve.
+4. **`F4: ALLQ <GO>` — Level 2 Order Book & Time/Sales (`QR`)**: Market-maker depth (`NSDQ`, `ARCA`, `BATS`, `EDGX`, `NYSE`, `IEXG`, `MEMX`, `BYXX`) and real-time trade tape.
+5. **`F5: WEI <GO>` — World Equity Indices**: Regional global indices monitor (Americas, EMEA, APAC).
+6. **`F6: TOP <GO>` — Live News & Intelligence Desk**: Real-time wire feed with full article reader.
+7. **`F7: OMON <GO>` — Options Monitor & Black-Scholes Greeks**: Revision-cached live European call/put chain (`Delta`, `Gamma`, `Vega`, `Theta`, `IV %`) and **Implied Volatility Smile (`OVDV`)**.
+8. **`F8: PORT / EMSX <GO>` — Portfolio Risk & Order Execution**: Live `NAV`, Unrealized/Intraday/Realized P&L, `1D VaR (95%)`, `Sharpe Ratio`, and `EMSX` order routing ticket (`MKT`/`LMT`) with `std::expected` validation and live Execution Blotter.
+9. **`F9: IMAP / FXC <GO>` — Sector Heatmap & 8x8 FX Matrix**: Interactive S&P 500 sector heatmap and live 8x8 cross-currency matrix (`USD`, `EUR`, `JPY`, `GBP`, `CHF`, `CAD`, `AUD`, `BRL`).
+10. **`F10: QUAD <GO>` — 4-Panel Launchpad + `IB Chat`**: Simultaneous 2x2 workspace (`USSW`, `FA`, `GP`, `ALLQ`) plus **Instant Bloomberg (`IB`)** trader chat with automated EMSX execution alerts.
+
+---
+
+## Micro-Benchmarks (Google Benchmark v1.9.1)
+
+Measured in `Release` (`-O3`, C++23, GCC 15.2.0, 8x 1.8 GHz x86_64):
+
+| Benchmark | Hot Path | Wall Time | CPU Time | Throughput |
+| :--- | :--- | ---: | ---: | ---: |
+| `BM_SPSCRingBuffer_PushPop` | Lock-free SPSC ring buffer push + pop | `10.0 ns` | `10.5 ns` | `95.6M ops/s` |
+| `BM_FormatFixed_ToChars` | Zero-alloc `std::to_chars` fixed formatter | `170 ns` | `140 ns` | `7.17M ops/s` |
+| `BM_CommandParser_Route` | Zero-alloc case-insensitive command router | `197 ns` | `157 ns` | `6.37M ops/s` |
+| `BM_BinanceJsonParser_FromChars` | Zero-alloc `std::from_chars` JSON ticker parse | `219 ns` | `192 ns` | `5.21M ops/s` |
+| `BM_BlackScholes_SingleOption` | European option price + 5 Greeks | `227 ns` | `234 ns` | `4.28M opts/s` |
+| `BM_FormatNumberWithCommas_ToChars` | Zero-alloc thousands-separated formatter | `242 ns` | `253 ns` | `3.95M ops/s` |
+| `BM_Technicals_SlidingWindow/90` | O(N) SMA20/50 + Bollinger + RSI14 (90D) | `2.68 us` | `2.44 us` | `36.9M pts/s` |
+| `BM_BlackScholes_OptionChain13` | Full 13-strike chain + volatility smile | `3.76 us` | `3.66 us` | `3.55M opts/s` |
+| `BM_Crc32_4KB` | IEEE 802.3 CRC32 over 4 KB export payload | `16.7 us` | `15.6 us` | `251 MiB/s` |
+| `BM_Technicals_SlidingWindow/1000` | O(N) SMA20/50 + Bollinger + RSI14 (1000D) | `29.9 us` | `31.1 us` | `32.1M pts/s` |
+
+Reproduce locally:
 ```bash
-sudo apt update && sudo apt install -y build-essential cmake git libgl1-mesa-dev xorg-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev
-cmake -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build -j$(nproc)
-ctest --test-dir build --output-on-failure -V
-./build/bloomberg_terminal
+cmake --preset benchmarks
+cmake --build --preset benchmarks
+./build/benchmarks/bloomberg_benchmarks
 ```
+
+---
+
+## Build, Test & Sanitize
+
+### Prerequisites
+- CMake `>= 3.21` and a C++23 compiler (GCC 13+, Clang 17+, MSVC 19.38+, or Emscripten 4.0+).
+- Linux desktop builds require OpenGL/X11/Wayland headers:
+  ```bash
+  sudo apt-get update && sudo apt-get install -y \
+    build-essential cmake ninja-build pkg-config \
+    libgl1-mesa-dev xorg-dev libxrandr-dev libxinerama-dev \
+    libxcursor-dev libxi-dev libwayland-dev wayland-protocols libxkbcommon-dev
+  ```
+
+### Standard Release Build & Unit Tests (`doctest` + `CTest`)
+```bash
+cmake --preset release
+cmake --build --preset release
+ctest --preset release --output-on-failure -V
+./build/release/bloomberg_terminal
+```
+
+### Sanitizers (`ASan + UBSan` and `TSan`)
+```bash
+cmake --preset asan && cmake --build --preset asan && ctest --preset asan
+cmake --preset tsan && cmake --build --preset tsan && ctest --preset tsan
+```
+
+### WebAssembly Build (Emscripten)
+```bash
+emcmake cmake -B build-web -G Ninja -DCMAKE_BUILD_TYPE=Release -DBBG_WARNINGS_AS_ERRORS=ON -DBBG_BUILD_TESTS=OFF
+cmake --build build-web --parallel
+# Serve build-web/index.html via any static HTTP server
+```
+
+---
+
+## Authors & Contributors
+
+- **Jonata** ([@jonatadev](https://github.com/jonatadev)) — Creator & Maintainer
+- **Antigravity** (Google DeepMind) — Co-Author & Production Engineering Architecture
+
+## License
+
+Licensed under the [MIT License](LICENSE).

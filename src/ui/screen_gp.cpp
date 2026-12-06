@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <utility>
 
 namespace bbg::ui {
 
@@ -55,7 +56,7 @@ void RenderGPCandlestickPanel(const EquityProfile& eq, GPViewState& gp, float wi
     ImGui::Separator();
 
     const int n = static_cast<int>(eq.price_history.size());
-    if (static_cast<int>(gp.x_axis_cache.size()) != n) {
+    if (std::cmp_not_equal(gp.x_axis_cache.size(), n)) {
         gp.x_axis_cache.resize(static_cast<std::size_t>(n));
         for (int i = 0; i < n; ++i) {
             gp.x_axis_cache[static_cast<std::size_t>(i)] = static_cast<double>(i + 1);

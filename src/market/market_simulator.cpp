@@ -8,6 +8,7 @@
 #include <chrono>
 #include <cstdio>
 #include <random>
+#include <utility>
 
 namespace bbg {
 
@@ -35,7 +36,7 @@ MarketSimulator::MarketSimulator(std::unique_ptr<feed::IMarketFeedClient> feed_c
 #if defined(__EMSCRIPTEN__)
     last_web_feed_status_ = "WASM LIVE SIM (WEBGL2)";
 #else
-    worker_thread_ = std::jthread([this](std::stop_token stoken) { WorkerLoop(stoken); });
+    worker_thread_ = std::jthread([this](const std::stop_token& stoken) { WorkerLoop(stoken); });
 #endif
 }
 
@@ -52,7 +53,7 @@ void MarketSimulator::RefreshAllCaches() noexcept {
 }
 
 std::string MarketSimulator::GetFeedStatus() const {
-    std::lock_guard<std::mutex> lk(status_mutex_);
+    std::scoped_lock lk(status_mutex_);
     return last_web_feed_status_;
 }
 
@@ -62,7 +63,7 @@ void MarketSimulator::RecomputeBlackScholesChain(EquityProfile& eq, double days_
 }
 
 void MarketSimulator::SetActiveEquityIndex(int idx) noexcept {
-    if (idx >= 0 && idx < static_cast<int>(equities_.size())) {
+    if (idx >= 0 && std::cmp_less(idx, equities_.size())) {
         if (active_equity_idx_ != idx) {
             active_equity_idx_ = idx;
             ++revision_;
@@ -73,7 +74,7 @@ void MarketSimulator::SetActiveEquityIndex(int idx) noexcept {
 bool MarketSimulator::SelectEquityByTicker(std::string_view cmd) noexcept {
     for (std::size_t i = 0; i < equities_.size(); ++i) {
         if (commands::ContainsCaseInsensitive(cmd, equities_[i].ticker)) {
-            if (active_equity_idx_ != static_cast<int>(i)) {
+            if (std::cmp_not_equal(active_equity_idx_, i)) {
                 active_equity_idx_ = static_cast<int>(i);
                 ++revision_;
             }
@@ -186,14 +187,14 @@ void MarketSimulator::PollLiveWebQuotes() {
     if (result.has_value()) {
         const double live_btc = result.value();
         (void)tick_queue_.Push({TickEvent::Type::EquityQuote, 5, 0.0, live_btc});
-        std::lock_guard<std::mutex> lk(status_mutex_);
+        std::scoped_lock lk(status_mutex_);
         char sbuf[64]{};
         std::snprintf(sbuf, sizeof(sbuf), "LIVE HTTPS FEED (BTC $%.2f)", live_btc);
         last_web_feed_status_ = sbuf;
     }
 }
 
-void MarketSimulator::WorkerLoop(std::stop_token stoken) {
+void MarketSimulator::WorkerLoop(const std::stop_token& stoken) {
     std::mt19937 rng(42);
     int cycle = 0;
     std::unique_lock<std::mutex> sleep_lock(worker_sleep_mutex_);
@@ -267,7 +268,7 @@ bool MarketSimulator::UpdateUIState(float dt) {
         total_ticks_processed_.fetch_add(1, std::memory_order_relaxed);
 
         if (ev.type == TickEvent::Type::UsswRate && ev.index >= 0 &&
-            ev.index < static_cast<int>(ussw_rows_.size())) {
+            std::cmp_less(ev.index, ussw_rows_.size())) {
             auto& rp = ussw_rows_[static_cast<std::size_t>(ev.index)].swap_mid;
             rp.value += ev.delta;
             rp.change += ev.delta;
@@ -275,7 +276,7 @@ bool MarketSimulator::UpdateUIState(float dt) {
             rp.flash_timer = 0.50f;
             rp.RefreshCache(3, 3);
         } else if (ev.type == TickEvent::Type::IndexPrice && ev.index >= 0 &&
-                   ev.index < static_cast<int>(indices_.size())) {
+                   std::cmp_less(ev.index, indices_.size())) {
             const auto idx_u = static_cast<std::size_t>(ev.index);
             auto& idx = indices_[idx_u];
             idx.price += ev.delta;
@@ -287,7 +288,7 @@ bool MarketSimulator::UpdateUIState(float dt) {
                 world_indices_[idx_u].change = idx.change;
             }
         } else if (ev.type == TickEvent::Type::EquityQuote && ev.index >= 0 &&
-                   ev.index < static_cast<int>(equities_.size())) {
+                   std::cmp_less(ev.index, equities_.size())) {
             auto& eq = equities_[static_cast<std::size_t>(ev.index)];
             double delta = ev.delta;
             if (ev.abs_price > 0.0) {

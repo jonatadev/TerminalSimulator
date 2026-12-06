@@ -12,7 +12,9 @@ Checks: >
   -modernize-use-nodiscard,
   -modernize-return-braced-init-list,
   -modernize-concat-nested-namespaces,
-  -modernize-pass-by-value
+  -modernize-pass-by-value,
+  -modernize-use-designated-initializers,
+  -modernize-use-std-print
 
 WarningsAsErrors: '*'
 HeaderFilterRegex: '^(.*/)?src/.*\.h$'

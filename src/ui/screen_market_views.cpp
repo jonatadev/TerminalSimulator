@@ -4,6 +4,8 @@
 #include "theme.h"
 #include "ui/screen_fa.h"
 
+#include <utility>
+
 namespace bbg::ui {
 
 using namespace BloombergTheme;
@@ -114,7 +116,7 @@ void RenderScreenTOP(const MarketSimulator& sim, AppState& state) {
     const float avail_h = ImGui::GetContentRegionAvail().y;
 
     ImGui::BeginChild("##TOPNewsList", ImVec2(0, avail_h * 0.56f), true);
-    for (int i = 0; i < static_cast<int>(news.size()); ++i) {
+    for (int i = 0; std::cmp_less(i, news.size()); ++i) {
         const auto idx = static_cast<std::size_t>(i);
         ImGui::PushID(i);
         ImGui::TextColored(Colors::CyanBlue, "[%-6s]", news[idx].category.c_str());
@@ -134,7 +136,7 @@ void RenderScreenTOP(const MarketSimulator& sim, AppState& state) {
     ImGui::BeginChild("##TOPArticleReader", ImVec2(0, 0), true);
     if (!news.empty()) {
         const int active_n = (state.fa.selected_news_idx >= 0 &&
-                              state.fa.selected_news_idx < static_cast<int>(news.size()))
+                              std::cmp_less(state.fa.selected_news_idx, news.size()))
                                  ? state.fa.selected_news_idx
                                  : 0;
         const auto& st = news[static_cast<std::size_t>(active_n)];

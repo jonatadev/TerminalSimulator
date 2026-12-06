@@ -1,0 +1,157 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-linux:
+    name: Package Linux (x86_64)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            ninja-build \
+            pkg-config \
+            libgl1-mesa-dev \
+            xorg-dev \
+            libxrandr-dev \
+            libxinerama-dev \
+            libxcursor-dev \
+            libxi-dev \
+            libwayland-dev \
+            wayland-protocols \
+            libxkbcommon-dev
+
+      - name: Configure & Build
+        run: |
+          cmake -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DBBG_WARNINGS_AS_ERRORS=ON \
+            -DBBG_BUILD_GUI=ON \
+            -DBBG_BUILD_TESTS=ON
+          cmake --build build --parallel
+          ctest --test-dir build --output-on-failure
+
+      - name: Archive Linux artifact
+        run: |
+          mkdir -p dist/bloomberg-terminal-linux-x86_64
+          cp build/bloomberg_terminal LICENSE README.md dist/bloomberg-terminal-linux-x86_64/
+          tar -czf bloomberg-terminal-linux-x86_64.tar.gz -C dist bloomberg-terminal-linux-x86_64
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-linux
+          path: bloomberg-terminal-linux-x86_64.tar.gz
+
+  build-windows:
+    name: Package Windows (x86_64)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: ucrt64
+          update: false
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+
+      - name: Configure & Build
+        run: |
+          cmake -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DBBG_WARNINGS_AS_ERRORS=ON \
+            -DBBG_BUILD_GUI=ON \
+            -DBBG_BUILD_TESTS=ON
+          cmake --build build --parallel
+          ctest --test-dir build --output-on-failure
+
+      - name: Archive Windows artifact
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist/bloomberg-terminal-windows-x86_64 | Out-Null
+          Copy-Item build/bloomberg_terminal.exe, LICENSE, README.md dist/bloomberg-terminal-windows-x86_64/
+          Compress-Archive -Path dist/bloomberg-terminal-windows-x86_64 -DestinationPath bloomberg-terminal-windows-x86_64.zip -Force
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: bloomberg-terminal-windows-x86_64.zip
+
+  build-wasm:
+    name: Package WebAssembly (WASM/WebGL2)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: 4.0.6
+
+      - name: Install Ninja
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ninja-build
+
+      - name: Configure & Build WebAssembly
+        run: |
+          emcmake cmake -B build-web -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DBBG_WARNINGS_AS_ERRORS=ON \
+            -DBBG_BUILD_GUI=ON \
+            -DBBG_BUILD_TESTS=OFF
+          cmake --build build-web --parallel
+
+      - name: Archive WebAssembly artifact
+        run: |
+          mkdir -p dist/bloomberg-terminal-web-wasm
+          cp build-web/index.html build-web/index.js build-web/index.wasm LICENSE dist/bloomberg-terminal-web-wasm/
+          tar -czf bloomberg-terminal-web-wasm.tar.gz -C dist bloomberg-terminal-web-wasm
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-wasm
+          path: bloomberg-terminal-web-wasm.tar.gz
+
+  publish:
+    name: Publish GitHub Release
+    needs: [build-linux, build-windows, build-wasm]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-artifacts
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS.txt
+        working-directory: release-artifacts
+        run: |
+          sha256sum bloomberg-terminal-* > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            release-artifacts/bloomberg-terminal-linux-x86_64.tar.gz
+            release-artifacts/bloomberg-terminal-windows-x86_64.zip
+            release-artifacts/bloomberg-terminal-web-wasm.tar.gz
+            release-artifacts/SHA256SUMS.txt
