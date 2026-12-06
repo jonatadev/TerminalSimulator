@@ -26,7 +26,12 @@ inline constexpr auto kCrc32Table = MakeCrc32Table();
 
 } // namespace detail
 
-// Standard IEEE 802.3 CRC32 checksum.
+/**
+ * @brief Computes the standard IEEE 802.3 CRC32 checksum over raw bytes.
+ * @param data Input byte span.
+ * @return 32-bit CRC checksum (0xCBF43926 for ASCII "123456789").
+ * @thread_safety Constexpr pure function; safe to call concurrently from any thread.
+ */
 [[nodiscard]] constexpr std::uint32_t Crc32(std::span<const std::byte> data) noexcept {
     std::uint32_t crc = 0xFFFFFFFFU;
     for (const std::byte b : data) {
@@ -36,6 +41,11 @@ inline constexpr auto kCrc32Table = MakeCrc32Table();
     return crc ^ 0xFFFFFFFFU;
 }
 
+/**
+ * @brief Convenience overload computing IEEE 802.3 CRC32 over a UTF-8 string view.
+ * @param text Input character sequence.
+ * @return 32-bit CRC checksum.
+ */
 [[nodiscard]] inline std::uint32_t Crc32(std::string_view text) noexcept {
     return Crc32(std::as_bytes(std::span<const char>{text.data(), text.size()}));
 }

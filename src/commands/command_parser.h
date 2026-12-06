@@ -34,11 +34,26 @@ struct ParsedCommand {
     std::string_view status_message;
 };
 
+/**
+ * @brief Case-insensitive ASCII substring search with zero heap allocations.
+ * @param haystack Text to search within.
+ * @param needle Substring to match.
+ * @return True if @p needle occurs within @p haystack ignoring ASCII case.
+ */
 [[nodiscard]] bool ContainsCaseInsensitive(std::string_view haystack,
                                            std::string_view needle) noexcept;
 
+/**
+ * @brief Parses a Bloomberg-style terminal command (e.g., "AAPL US Equity FA") into a navigation action.
+ * @param raw_cmd Raw command text entered by the user.
+ * @return Parsed target screen, IB chat toggle flag, and status banner message.
+ */
 [[nodiscard]] ParsedCommand ParseTerminalCommand(std::string_view raw_cmd) noexcept;
 
+/**
+ * @brief Returns the static autocomplete command catalog.
+ * @return Non-owning read-only span of command suggestions.
+ */
 [[nodiscard]] std::span<const CommandSuggestion> GetCommandCatalog() noexcept;
 
 } // namespace bbg::commands

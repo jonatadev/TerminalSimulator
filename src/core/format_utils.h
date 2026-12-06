@@ -10,8 +10,16 @@
 
 namespace bbg {
 
-// Zero-allocation fixed-point decimal formatter using std::to_chars.
-// Always null-terminates the output buffer for seamless ImGui/C-API consumption.
+/**
+ * @brief Zero-allocation fixed-point decimal formatter backed by std::to_chars.
+ * @param buf Destination character buffer (always null-terminated on return when cap >= 2).
+ * @param cap Total capacity of @p buf in bytes including the null terminator.
+ * @param val Finite floating-point value to format.
+ * @param decimals Number of digits after the decimal point.
+ * @param show_plus Prefix non-negative values with '+' when true.
+ * @return View over the formatted string, or empty view on non-finite input or buffer overflow.
+ * @thread_safety Pure function; safe to call concurrently with distinct buffers.
+ */
 [[nodiscard]] inline std::string_view FormatFixed(char* buf, std::size_t cap, double val,
                                                   int decimals, bool show_plus = false) noexcept {
     if (buf == nullptr || cap < 2) {
@@ -42,7 +50,15 @@ namespace bbg {
     return std::string_view{buf, static_cast<std::size_t>(ptr - buf)};
 }
 
-// Zero-allocation thousands-separated fixed-point formatter (e.g., 102477.1 -> "102,477.1").
+/**
+ * @brief Zero-allocation thousands-separated fixed-point formatter (e.g., 102477.1 -> "102,477.1").
+ * @param buf Destination character buffer (always null-terminated when cap >= 2).
+ * @param cap Total capacity of @p buf in bytes including the null terminator.
+ * @param val Finite floating-point value to format.
+ * @param decimals Number of fractional digits.
+ * @return View over the formatted string, or empty view on error.
+ * @thread_safety Pure function; safe to call concurrently with distinct buffers.
+ */
 [[nodiscard]] inline std::string_view FormatNumberWithCommas(char* buf, std::size_t cap, double val,
                                                              int decimals) noexcept {
     if (buf == nullptr || cap < 2) {
