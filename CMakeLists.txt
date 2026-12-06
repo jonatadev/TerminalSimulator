@@ -26,7 +26,7 @@ function(bbg_apply_strict_flags target_name)
     if(MSVC)
         # /wd4324: intentional cache-line padding via alignas(64) in lock-free structures
         target_compile_options(${target_name} PRIVATE /W4 /utf-8 /wd4324)
-        target_compile_definitions(${target_name} PRIVATE _CRT_SECURE_NO_WARNINGS NOMINMAX)
+        target_compile_definitions(${target_name} PRIVATE NOMINMAX)
         if(BBG_WARNINGS_AS_ERRORS)
             target_compile_options(${target_name} PRIVATE /WX)
         endif()
@@ -56,7 +56,11 @@ endfunction()
 # Headless Domain & Quantitative Engine Library (bbg_core)
 # ---------------------------------------------------------------------------
 add_library(bbg_core STATIC
-    src/market_data.cpp
+    src/commands/command_parser.cpp
+    src/export/report_exporter.cpp
+    src/feed/binance_feed_client.cpp
+    src/market/market_data_seed.cpp
+    src/market/market_simulator.cpp
 )
 target_include_directories(bbg_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(bbg_core PUBLIC Threads::Threads)

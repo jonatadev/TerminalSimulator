@@ -1,15 +1,15 @@
 #include "terminal_app.h"
+#include "commands/command_parser.h"
+#include "core/time_utils.h"
+#include "export/report_exporter.h"
 #include "theme.h"
 #include "imgui.h"
 #include "implot.h"
 #include "implot_internal.h"
 #include <cstdio>
-#include <ctime>
 #include <cmath>
 #include <algorithm>
 #include <cctype>
-#include <fstream>
-#include <filesystem>
 
 using namespace BloombergTheme;
 
@@ -49,93 +49,46 @@ static bool DrawClickableMiniBarChartIcon(ImDrawList* dl, ImVec2 pos, float h, i
 
 void TerminalApp::ExportCurrentViewToFile(std::string_view format_type) {
     const auto& eq = sim_.GetActiveEquity();
-    std::filesystem::create_directories("exports");
-
-    if (format_type == "CSV" || format_type == "XLTP") {
-        std::string filename = "exports/" + eq.ticker + "_Financial_Analysis_" + std::string(format_type) + ".csv";
-        std::ofstream out(filename);
-        out << "Metric,FY 2011,FY 2012,FY 2013,FY 2014,FY 2015,Current/LTM,FY 2016 Est\n";
-        for (const auto& r : eq.fa_rows) {
-            out << "\"" << r.name << "\"";
-            for (int c = 0; c < 7; ++c) {
-                out << ",";
-                if (r.has_val[c]) out << r.values[c];
-            }
-            out << "\n";
-        }
-        out.close();
-        export_file_path_ = std::filesystem::absolute(filename).string();
-        export_modal_title_ = "Bloomberg Excel / CSV Export Completed Successfully!";
-        show_export_modal_ = true;
-    } else {
-        std::string filename = "exports/" + eq.ticker + "_Bloomberg_Report.html";
-        std::ofstream out(filename);
-        out << "<html><head><title>" << eq.full_name << " - FA Report</title>"
-            << "<style>body{background:#000;color:#f59e24;font-family:Consolas,monospace;padding:20px;}"
-            << "table{border-collapse:collapse;width:100%;}th,td{border:1px solid #333;padding:6px;text-align:right;}"
-            << "th{background:#94121c;color:#fff;}td:first-child{text-align:left;}</style></head><body>"
-            << "<h2>BLOOMBERG PROFESSIONAL TERMINAL — " << eq.full_name << " (FA)</h2>"
-            << "<p>Last Price: $" << eq.last_price << " | Volume: " << eq.volume << "</p>"
-            << "<table><tr><th>In Millions of USD</th><th>FY 2011</th><th>FY 2012</th><th>FY 2013</th><th>FY 2014</th><th>FY 2015</th><th>Current/LTM</th><th>FY 2016 Est</th></tr>";
-        for (const auto& r : eq.fa_rows) {
-            out << "<tr><td>" << r.name << "</td>";
-            for (int c = 0; c < 7; ++c) {
-                out << "<td>" << (r.has_val[c] ? std::to_string(r.values[c]) : "") << "</td>";
-            }
-            out << "</tr>";
-        }
-        out << "</table></body></html>";
-        out.close();
-        export_file_path_ = std::filesystem::absolute(filename).string();
-        export_modal_title_ = "Bloomberg Formatted Report (HTML/PDF-ready) Saved!";
-        show_export_modal_ = true;
+    using bbg::export_engine::ExportFormat;
+    ExportFormat fmt = ExportFormat::Html;
+    if (format_type == "CSV") {
+        fmt = ExportFormat::Csv;
+    } else if (format_type == "XLTP") {
+        fmt = ExportFormat::Xltp;
     }
+
+    const auto result = bbg::export_engine::ExportFinancialAnalysis(eq, fmt);
+    if (result.has_value()) {
+        export_file_path_ = result->file_path.string();
+        if (fmt == ExportFormat::Html) {
+            export_modal_title_ = "Bloomberg Formatted Report (HTML/PDF-ready) Saved!";
+        } else {
+            export_modal_title_ = "Bloomberg Excel / CSV Export Completed Successfully!";
+        }
+        status_message_ = "Exported " + eq.ticker + " report (" +
+                          std::to_string(result->bytes_written) + " bytes)";
+    } else {
+        export_file_path_ = std::string(bbg::export_engine::ToString(result.error()));
+        export_modal_title_ = "Export Failed";
+        status_message_ = export_file_path_;
+    }
+    show_export_modal_ = true;
 }
 
 void TerminalApp::ExecuteCommand(std::string_view raw_cmd) {
-    std::string cmd(raw_cmd);
-    std::transform(cmd.begin(), cmd.end(), cmd.begin(), [](unsigned char c) {
-        return static_cast<char>(std::toupper(c));
-    });
+    (void)sim_.SelectEquityByTicker(raw_cmd);
 
-    sim_.SelectEquityByTicker(cmd);
-
-    if (cmd.find("IB") != std::string::npos || cmd.find("CHAT") != std::string::npos || cmd.find("MSG") != std::string::npos) {
+    const auto parsed = bbg::commands::ParseTerminalCommand(raw_cmd);
+    if (parsed.toggle_ib_chat) {
         show_ib_chat_drawer_ = !show_ib_chat_drawer_;
-        status_message_ = "Toggled IB <GO> — Instant Bloomberg Live Trader Chat Drawer";
-    } else if (cmd.find("OMON") != std::string::npos || cmd.find("OPT") != std::string::npos || cmd.find("GREEK") != std::string::npos) {
-        current_screen_ = ScreenMode::OMON_OPTIONS;
-        status_message_ = "Loaded OMON <GO> — Black-Scholes Options Chain, Greeks & Volatility Smile";
-    } else if (cmd.find("PORT") != std::string::npos || cmd.find("EMSX") != std::string::npos || cmd.find("TRADE") != std::string::npos) {
-        current_screen_ = ScreenMode::PORT_EMSX_TRADE;
-        status_message_ = "Loaded PORT / EMSX <GO> — Institutional Portfolio Risk, VaR & Order Execution";
-    } else if (cmd.find("IMAP") != std::string::npos || cmd.find("HEAT") != std::string::npos || cmd.find("FXC") != std::string::npos) {
-        current_screen_ = ScreenMode::IMAP_HEATMAP;
-        status_message_ = "Loaded IMAP / FXC <GO> — S&P 500 Sector Heatmap & Cross-Currency Matrix";
-    } else if (cmd.find("QUAD") != std::string::npos || cmd.find("DUAL") != std::string::npos || cmd.find("LAUNCH") != std::string::npos) {
-        current_screen_ = ScreenMode::QUAD_LAUNCHPAD;
-        status_message_ = "Loaded QUAD <GO> — 4-Panel (2x2) Institutional Trading Desk Launchpad";
-    } else if (cmd.find("USSW") != std::string::npos || cmd.find("SWAP") != std::string::npos || cmd.find("GOVT") != std::string::npos) {
-        current_screen_ = ScreenMode::USSW_SWAPS;
-        status_message_ = "Loaded USSW <GO> — Swaps Markets: United States";
-    } else if (cmd.find("FA") != std::string::npos || cmd.find("FIN") != std::string::npos) {
-        current_screen_ = ScreenMode::FA_FINANCIALS;
-        status_message_ = "Loaded " + sim_.GetActiveEquity().full_name + " — FA <GO> Financial Analysis";
-    } else if (cmd.find("GP") != std::string::npos || cmd.find("CHART") != std::string::npos || cmd.find("CURVE") != std::string::npos) {
-        current_screen_ = ScreenMode::GP_CHART_CURVE;
-        status_message_ = "Loaded GP / GC <GO> — Candlestick OHLC + Bollinger + RSI + Yield Curve";
-    } else if (cmd.find("ALLQ") != std::string::npos || cmd.find("BOOK") != std::string::npos || cmd.find("DEPTH") != std::string::npos) {
-        current_screen_ = ScreenMode::ALLQ_ORDER_BOOK;
-        status_message_ = "Loaded ALLQ <GO> — Level 2 Market Maker Order Book & Time/Sales";
-    } else if (cmd.find("WEI") != std::string::npos || cmd.find("INDEX") != std::string::npos) {
-        current_screen_ = ScreenMode::WEI_WORLD_INDEX;
-        status_message_ = "Loaded WEI <GO> — World Equity Indices Real-Time Monitor";
-    } else if (cmd.find("TOP") != std::string::npos || cmd.find("NEWS") != std::string::npos) {
-        current_screen_ = ScreenMode::TOP_NEWS_DESK;
-        status_message_ = "Loaded TOP <GO> — Bloomberg Live News & Intelligence Desk";
-    } else if (!cmd.empty()) {
-        current_screen_ = ScreenMode::FA_FINANCIALS;
-        status_message_ = "Switched active security to " + sim_.GetActiveEquity().full_name;
+        status_message_ = std::string(parsed.status_message);
+    } else if (parsed.target_screen.has_value()) {
+        current_screen_ = static_cast<ScreenMode>(*parsed.target_screen);
+        if (*parsed.target_screen == bbg::commands::ScreenId::FaFinancials) {
+            status_message_ = "Loaded " + sim_.GetActiveEquity().full_name + " — FA <GO> Financial Analysis";
+        } else {
+            status_message_ = std::string(parsed.status_message);
+        }
     }
     show_autocomplete_ = false;
 }
@@ -224,13 +177,13 @@ void TerminalApp::RenderTopSecurityBar() {
         if (ImGui::Selectable("F9)  IMAP <GO>  S&P 500 Sector Heatmap & FX Matrix")) current_screen_ = ScreenMode::IMAP_HEATMAP;
         if (ImGui::Selectable("F10) QUAD <GO>  4-Panel (2x2) Multi-Screen Launchpad")) current_screen_ = ScreenMode::QUAD_LAUNCHPAD;
         ImGui::Separator();
-        bool live_ticks = sim_.live_ticks_enabled.load();
+        bool live_ticks = sim_.IsLiveTicksEnabled();
         if (ImGui::Checkbox("Live Real-Time Market Ticks (jthread)", &live_ticks)) {
-            sim_.live_ticks_enabled.store(live_ticks);
+            sim_.SetLiveTicksEnabled(live_ticks);
         }
-        bool live_web = sim_.live_web_api_enabled.load();
+        bool live_web = sim_.IsLiveWebApiEnabled();
         if (ImGui::Checkbox("Live HTTPS Market Feed (BTCUSDT)", &live_web)) {
-            sim_.live_web_api_enabled.store(live_web);
+            sim_.SetLiveWebApiEnabled(live_web);
         }
         ImGui::PopStyleColor();
         ImGui::EndCombo();
@@ -309,7 +262,7 @@ void TerminalApp::RenderBloombergKeyboardStrip() {
     if (ImGui::Button("<INDEX>", ImVec2(58, 17))) AppendCmdToken("SPX INDEX WEI", ScreenMode::WEI_WORLD_INDEX);
     ImGui::SameLine(0, 3);
     if (ImGui::Button("<CRNCY>", ImVec2(58, 17))) {
-        sim_.SelectEquityByTicker("BTC");
+        (void)sim_.SelectEquityByTicker("BTC");
         AppendCmdToken("BTCUSD Curncy GP", ScreenMode::GP_CHART_CURVE);
     }
     ImGui::PopStyleColor(3);
@@ -492,17 +445,15 @@ void TerminalApp::RenderUSSWRedHeaderBar() {
         ImGui::EndPopup();
     }
     if (ImGui::BeginPopup("USSWSettingsPopup")) {
-        bool lt = sim_.live_ticks_enabled.load();
-        if (ImGui::Checkbox("Enable Real-Time Market Ticks", &lt)) sim_.live_ticks_enabled.store(lt);
+        bool lt = sim_.IsLiveTicksEnabled();
+        if (ImGui::Checkbox("Enable Real-Time Market Ticks", &lt)) sim_.SetLiveTicksEnabled(lt);
         ImGui::MenuItem("Show Spread in bps", nullptr, true);
         ImGui::MenuItem("Highlight Flash Ticks", nullptr, true);
         ImGui::EndPopup();
     }
 
-    time_t now = time(nullptr);
-    struct tm* t = localtime(&now);
-    char time_buf[32];
-    std::snprintf(time_buf, sizeof(time_buf), "%02d:%02d:%02d", t->tm_hour, t->tm_min, t->tm_sec);
+    char time_buf[16]{};
+    (void)bbg::FormatLocalTimeHMS(time_buf, sizeof(time_buf));
 
     ImGui::SameLine(375.0f);
     ImGui::TextColored(Colors::TextWhite, "%s", time_buf);
@@ -516,7 +467,7 @@ void TerminalApp::RenderUSSWRedHeaderBar() {
     ImGui::PopStyleColor();
 }
 
-static void RenderRateChangePairCellCached(const RatePair& rp) {
+static void RenderRateChangePairCellCached(const bbg::RatePair& rp) {
     if (rp.flash_dir != 0) {
         ImU32 flash_bg = (rp.flash_dir > 0)
             ? ToU32(ImVec4(0.08f, 0.38f, 0.16f, 0.70f))
@@ -525,7 +476,7 @@ static void RenderRateChangePairCellCached(const RatePair& rp) {
     }
 
     if (rp.has_value) {
-        ImGui::TextColored(Colors::Amber, "%6s", rp.cached_val);
+        ImGui::TextColored(Colors::Amber, "%6s", rp.cached_val.data());
     } else {
         ImGui::Text("      ");
     }
@@ -533,7 +484,7 @@ static void RenderRateChangePairCellCached(const RatePair& rp) {
     if (rp.has_change) {
         ImGui::SameLine();
         ImVec4 chg_col = (rp.change >= 0.0) ? Colors::UpGreen : Colors::DownRed;
-        DrawColoredCellTextRight(rp.cached_chg, chg_col);
+        DrawColoredCellTextRight(rp.cached_chg.data(), chg_col);
     }
 }
 
@@ -839,8 +790,8 @@ void TerminalApp::RenderFARedMenuBar() {
     }
 
     if (ImGui::BeginPopup("FASettingsPopup")) {
-        bool lt = sim_.live_ticks_enabled.load();
-        if (ImGui::Checkbox("Live Real-Time Quote Ticks", &lt)) sim_.live_ticks_enabled.store(lt);
+        bool lt = sim_.IsLiveTicksEnabled();
+        if (ImGui::Checkbox("Live Real-Time Quote Ticks", &lt)) sim_.SetLiveTicksEnabled(lt);
         ImGui::EndPopup();
     }
 
@@ -1618,7 +1569,7 @@ void TerminalApp::RenderScreenPORT() {
         day_pnl       += pos.day_change * pos.quantity;
     }
     double unreal_pnl = total_mkt_val - total_cost;
-    double nav = total_mkt_val + sim_.cash_balance_usd;
+    double nav = total_mkt_val + sim_.CashBalanceUsd();
     double var_95 = total_mkt_val * 0.0215; // Parametric 1-Day 95% VaR
 
     // Top Summary Strip
@@ -1632,7 +1583,7 @@ void TerminalApp::RenderScreenPORT() {
     ImGui::TextColored(Colors::CyanBlue, "1D VaR (95%%): $%.2f  |  Sharpe: 2.14", var_95);
 
     ImGui::TextColored(Colors::TextMutedGrey, "Cash Balance: $%.2f   |   Realized P&L: $%+.2f   |   Gross Exposure: $%.2f",
-                       sim_.cash_balance_usd, sim_.realized_pnl_usd, total_mkt_val);
+                       sim_.CashBalanceUsd(), sim_.RealizedPnlUsd(), total_mkt_val);
     ImGui::EndChild();
 
     float avail_w = ImGui::GetContentRegionAvail().x;
@@ -1699,13 +1650,21 @@ void TerminalApp::RenderScreenPORT() {
     ImGui::Dummy(ImVec2(0, 4.0f));
     ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.10f, 0.55f, 0.22f, 1.0f));
     if (ImGui::Button("BUY / ROUTE TO EXCHANGE", ImVec2(195, 28))) {
-        sim_.SubmitEMSXOrder("BUY", emsx_qty_, emsx_type_idx_ == 0 ? "MKT" : "LMT", emsx_limit_price_);
+        const auto otype = (emsx_type_idx_ == 0) ? bbg::OrderType::Market : bbg::OrderType::Limit;
+        if (const auto res = sim_.SubmitEMSXOrder(bbg::OrderSide::Buy, emsx_qty_, otype, emsx_limit_price_);
+            !res.has_value()) {
+            status_message_ = std::string(bbg::ToString(res.error()));
+        }
     }
     ImGui::PopStyleColor();
     ImGui::SameLine(0, 8.0f);
     ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.75f, 0.14f, 0.14f, 1.0f));
     if (ImGui::Button("SELL / ROUTE TO EXCHANGE", ImVec2(195, 28))) {
-        sim_.SubmitEMSXOrder("SELL", emsx_qty_, emsx_type_idx_ == 0 ? "MKT" : "LMT", emsx_limit_price_);
+        const auto otype = (emsx_type_idx_ == 0) ? bbg::OrderType::Market : bbg::OrderType::Limit;
+        if (const auto res = sim_.SubmitEMSXOrder(bbg::OrderSide::Sell, emsx_qty_, otype, emsx_limit_price_);
+            !res.has_value()) {
+            status_message_ = std::string(bbg::ToString(res.error()));
+        }
     }
     ImGui::PopStyleColor();
 
@@ -1726,7 +1685,8 @@ void TerminalApp::RenderScreenPORT() {
             ImGui::TableNextRow(ImGuiTableRowFlags_None, 20.0f);
             ImGui::TableSetColumnIndex(0); ImGui::TextColored(Colors::TextMutedGrey, "#%d", o.order_id);
             ImGui::TableSetColumnIndex(1); ImGui::TextColored(Colors::Amber, "%s", o.time_str.c_str());
-            ImGui::TableSetColumnIndex(2); ImGui::TextColored(o.side == "BUY" ? Colors::UpGreen : Colors::DownRed, "%s", o.side.c_str());
+            const std::string_view side_sv = bbg::ToString(o.side);
+            ImGui::TableSetColumnIndex(2); ImGui::TextColored(o.side == bbg::OrderSide::Buy ? Colors::UpGreen : Colors::DownRed, "%.*s", static_cast<int>(side_sv.size()), side_sv.data());
             ImGui::TableSetColumnIndex(3); ImGui::TextColored(Colors::TextWhite, "%s", o.ticker.c_str());
             ImGui::TableSetColumnIndex(4); ImGui::TextColored(Colors::TextWhite, "%d", o.quantity);
             ImGui::TableSetColumnIndex(5); ImGui::TextColored(Colors::AmberBright, "$%.2f", o.fill_price);
@@ -1953,7 +1913,7 @@ bool TerminalApp::RenderUI(float dt) {
     ImGui::BeginChild("##StatusStrip", ImVec2(0, 18.0f), false, ImGuiWindowFlags_NoScrollbar);
     ImGui::TextColored(Colors::UpGreen, "ONLINE");
     ImGui::SameLine(62.0f);
-    ImGui::TextColored(Colors::CyanBlue, "[%s | Ticks: %lld]", sim_.GetFeedStatus().c_str(), sim_.total_ticks_processed.load());
+    ImGui::TextColored(Colors::CyanBlue, "[%s | Ticks: %lld]", sim_.GetFeedStatus().c_str(), sim_.TotalTicksProcessed());
     ImGui::SameLine();
     ImGui::TextColored(Colors::TextMutedGrey, "| %s", status_message_.c_str());
     ImGui::EndChild();

@@ -1,7 +1,16 @@
-#include "quant_math.h"
-#include "market_data.h"
-#include <cstdio>
+#include "commands/command_parser.h"
+#include "core/crc32.h"
+#include "core/spsc_ring_buffer.h"
+#include "export/report_exporter.h"
+#include "feed/market_feed_client.h"
+#include "market/market_simulator.h"
+#include "quant/quant_math.h"
+
 #include <cmath>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
 #include <thread>
 #include <vector>
 
@@ -24,23 +33,29 @@ void ExpectNear(double actual, double expected, double tol, const char* expr, in
         ++g_DynamicTestsPassed;
     } else {
         ++g_DynamicTestsFailed;
-        std::fprintf(stderr, "[FAIL] Line %d: %s (actual=%.6f, expected=%.6f, tol=%.6f)\n",
-                     line, expr, actual, expected, tol);
+        std::fprintf(stderr, "[FAIL] Line %d: %s (actual=%.6f, expected=%.6f, tol=%.6f)\n", line,
+                     expr, actual, expected, tol);
     }
 }
 
 #define EXPECT_TRUE(c) ExpectTrue((c), #c, __LINE__)
 #define EXPECT_NEAR(a, b, tol) ExpectNear((a), (b), (tol), #a " ~= " #b, __LINE__)
 
+class FakeFeedClient final : public bbg::feed::IMarketFeedClient {
+public:
+    [[nodiscard]] std::expected<double, bbg::feed::FeedError> FetchBtcUsdSpot() noexcept override {
+        return 91234.50;
+    }
+};
+
 void TestLockFreeSPSCRingBuffer() {
-    SPSCRingBuffer<int, 8> ring; // Usable capacity = 7 slots
+    bbg::SPSCRingBuffer<int, 8> ring; // Usable capacity = 7 slots
     int out = 0;
-    EXPECT_TRUE(!ring.Pop(out)); // Initially empty
+    EXPECT_TRUE(!ring.Pop(out));
 
     for (int i = 1; i <= 7; ++i) {
         EXPECT_TRUE(ring.Push(i * 10));
     }
-    // 8th push must return false (ring full)
     EXPECT_TRUE(!ring.Push(999));
 
     for (int i = 1; i <= 7; ++i) {
@@ -49,8 +64,7 @@ void TestLockFreeSPSCRingBuffer() {
     }
     EXPECT_TRUE(!ring.Pop(out));
 
-    // Multi-threaded producer-consumer stress test (10,000 items)
-    SPSCRingBuffer<int, 256> mt_ring;
+    bbg::SPSCRingBuffer<int, 256> mt_ring;
     constexpr int kTotalItems = 10000;
     long long sum_consumed = 0;
 
@@ -80,25 +94,21 @@ void TestLockFreeSPSCRingBuffer() {
 }
 
 void TestBlackScholesAndPutCallParity() {
-    // Standard textbook European option: S=100, K=100, T=1.0 yr, sigma=20%, r=5%
-    const double S = 100.0;
-    const double K = 100.0;
-    const double T = 1.0;
+    const double s = 100.0;
+    const double k = 100.0;
+    const double t = 1.0;
     const double sigma = 0.20;
     const double r = 0.05;
 
-    const auto bs = QuantMath::PriceEuropeanOption(S, K, T, sigma, r);
+    const auto bs = bbg::quant::PriceEuropeanOption(s, k, t, sigma, r);
 
-    // Textbook Black-Scholes Call ~= 10.45058, Put ~= 5.57353
     EXPECT_NEAR(bs.call_price, 10.45058, 1e-3);
-    EXPECT_NEAR(bs.put_price,  5.57353,  1e-3);
+    EXPECT_NEAR(bs.put_price, 5.57353, 1e-3);
 
-    // Put-Call Parity: C - P = S - K * exp(-r*T)
     const double lhs = bs.call_price - bs.put_price;
-    const double rhs = S - K * std::exp(-r * T);
+    const double rhs = s - k * std::exp(-r * t);
     EXPECT_NEAR(lhs, rhs, 1e-9);
 
-    // Delta identity: Call Delta - Put Delta == 1.0
     EXPECT_NEAR(bs.call_delta - bs.put_delta, 1.0, 1e-9);
     EXPECT_TRUE(bs.call_delta > 0.5 && bs.call_delta < 0.75);
     EXPECT_TRUE(bs.gamma > 0.0);
@@ -107,19 +117,19 @@ void TestBlackScholesAndPutCallParity() {
 }
 
 void TestTechnicalIndicators() {
-    // Constant price series => SMA20 == SMA50 == price, Bollinger width == 0, RSI == 50
     std::vector<double> flat(60, 150.0);
-    const auto flat_tech = QuantMath::ComputeTechnicals(flat);
+    const auto flat_tech = bbg::quant::ComputeTechnicals(flat);
     EXPECT_NEAR(flat_tech.sma20.back(), 150.0, 1e-9);
     EXPECT_NEAR(flat_tech.sma50.back(), 150.0, 1e-9);
     EXPECT_NEAR(flat_tech.bb_upper.back(), 150.0, 1e-9);
     EXPECT_NEAR(flat_tech.bb_lower.back(), 150.0, 1e-9);
     EXPECT_NEAR(flat_tech.rsi14.back(), 50.0, 1e-9);
 
-    // Strictly rising series => BB Upper > SMA20 > BB Lower, RSI == 100
     std::vector<double> rising(60);
-    for (int i = 0; i < 60; ++i) rising[static_cast<size_t>(i)] = 100.0 + i * 1.5;
-    const auto up_tech = QuantMath::ComputeTechnicals(rising);
+    for (int i = 0; i < 60; ++i) {
+        rising[static_cast<std::size_t>(i)] = 100.0 + i * 1.5;
+    }
+    const auto up_tech = bbg::quant::ComputeTechnicals(rising);
     EXPECT_TRUE(up_tech.bb_upper.back() > up_tech.sma20.back());
     EXPECT_TRUE(up_tech.sma20.back() > up_tech.bb_lower.back());
     EXPECT_TRUE(up_tech.sma20.back() > up_tech.sma50.back());
@@ -127,45 +137,100 @@ void TestTechnicalIndicators() {
 }
 
 void TestMarketSimulatorAndEMSXPortfolio() {
-    MarketSimulator sim;
-    sim.live_ticks_enabled.store(false);
-    sim.live_web_api_enabled.store(false);
+    bbg::MarketSimulator sim(std::make_unique<FakeFeedClient>());
+    sim.SetLiveTicksEnabled(false);
+    sim.SetLiveWebApiEnabled(false);
 
-    // Verify initial securities & USSW rows loaded
     EXPECT_TRUE(sim.GetUSSWRows().size() == 7);
     EXPECT_TRUE(sim.GetAllEquities().size() == 6);
     EXPECT_TRUE(sim.GetActiveEquity().ticker == "MCD");
 
-    // Switch ticker via command string
     EXPECT_TRUE(sim.SelectEquityByTicker("AAPL US Equity"));
     EXPECT_TRUE(sim.GetActiveEquity().ticker == "AAPL");
 
-    // Test EMSX Order execution and Portfolio accounting
-    const double initial_cash = sim.cash_balance_usd;
-    const size_t initial_orders = sim.GetOrders().size();
+    const double initial_cash = sim.CashBalanceUsd();
+    const std::size_t initial_orders = sim.GetOrders().size();
 
-    sim.SubmitEMSXOrder("BUY", 100, "LMT", 200.00);
+    // Error paths with std::expected
+    const auto bad_qty =
+        sim.SubmitEMSXOrder(bbg::OrderSide::Buy, 0, bbg::OrderType::Market, 0.0);
+    EXPECT_TRUE(!bad_qty.has_value());
+    EXPECT_TRUE(bad_qty.error() == bbg::OrderError::InvalidQuantity);
+
+    const auto bad_lmt =
+        sim.SubmitEMSXOrder(bbg::OrderSide::Buy, 10, bbg::OrderType::Limit, -5.0);
+    EXPECT_TRUE(!bad_lmt.has_value());
+    EXPECT_TRUE(bad_lmt.error() == bbg::OrderError::InvalidLimitPrice);
+
+    const auto buy_res =
+        sim.SubmitEMSXOrder(bbg::OrderSide::Buy, 100, bbg::OrderType::Limit, 200.00);
+    EXPECT_TRUE(buy_res.has_value());
     EXPECT_TRUE(sim.GetOrders().size() == initial_orders + 1);
-    EXPECT_NEAR(sim.cash_balance_usd, initial_cash - 20000.0, 1e-4);
+    EXPECT_NEAR(sim.CashBalanceUsd(), initial_cash - 20000.0, 1e-4);
 
-    // Sell 50 shares at $250.00 -> cash increases by $12,500 and realized P&L increases
-    const double cash_after_buy = sim.cash_balance_usd;
-    const double prev_realized = sim.realized_pnl_usd;
-    sim.SubmitEMSXOrder("SELL", 50, "LMT", 250.00);
-    EXPECT_NEAR(sim.cash_balance_usd, cash_after_buy + 12500.0, 1e-4);
-    EXPECT_TRUE(sim.realized_pnl_usd > prev_realized);
+    const double cash_after_buy = sim.CashBalanceUsd();
+    const double prev_realized = sim.RealizedPnlUsd();
+    const auto sell_res =
+        sim.SubmitEMSXOrder(bbg::OrderSide::Sell, 50, bbg::OrderType::Limit, 250.00);
+    EXPECT_TRUE(sell_res.has_value());
+    EXPECT_NEAR(sim.CashBalanceUsd(), cash_after_buy + 12500.0, 1e-4);
+    EXPECT_TRUE(sim.RealizedPnlUsd() > prev_realized);
+}
+
+void TestFeedParserAndExportCrc32() {
+    const auto ok_px = bbg::feed::ParseBinanceTickerPrice(R"({"symbol":"BTCUSDT","price":"89450.75"})");
+    EXPECT_TRUE(ok_px.has_value());
+    EXPECT_NEAR(*ok_px, 89450.75, 1e-6);
+
+    const auto bad_json = bbg::feed::ParseBinanceTickerPrice(R"({"symbol":"BTCUSDT"})");
+    EXPECT_TRUE(!bad_json.has_value());
+    EXPECT_TRUE(bad_json.error() == bbg::feed::FeedError::ParseFailed);
+
+    const auto low_px = bbg::feed::ParseBinanceTickerPrice(R"({"price":"5.00"})");
+    EXPECT_TRUE(!low_px.has_value());
+    EXPECT_TRUE(low_px.error() == bbg::feed::FeedError::InvalidPrice);
+
+    // IEEE 802.3 CRC32 standard test vector ("123456789" -> 0xCBF43926)
+    EXPECT_TRUE(bbg::Crc32("123456789") == 0xCBF43926U);
+
+    // Export CSV and verify CRC32 integrity on disk
+    bbg::MarketSimulator sim(std::make_unique<FakeFeedClient>());
+    sim.SetLiveTicksEnabled(false);
+    sim.SetLiveWebApiEnabled(false);
+    const auto tmp_dir = std::filesystem::temp_directory_path() / "bbg_test_exports";
+    const auto exp = bbg::export_engine::ExportFinancialAnalysis(
+        sim.GetActiveEquity(), bbg::export_engine::ExportFormat::Csv, tmp_dir);
+    EXPECT_TRUE(exp.has_value());
+    if (exp.has_value()) {
+        std::ifstream in(exp->file_path, std::ios::binary);
+        std::ostringstream ss;
+        ss << in.rdbuf();
+        const std::string content = ss.str();
+        EXPECT_TRUE(content.size() == exp->bytes_written);
+        EXPECT_TRUE(bbg::Crc32(content) == exp->crc32);
+        std::error_code ec;
+        std::filesystem::remove_all(tmp_dir, ec);
+    }
+
+    // Command parser zero-alloc checks
+    const auto cmd_omon = bbg::commands::ParseTerminalCommand("aapl us equity omon");
+    EXPECT_TRUE(cmd_omon.target_screen.has_value());
+    EXPECT_TRUE(*cmd_omon.target_screen == bbg::commands::ScreenId::OmonOptions);
+    const auto cmd_ib = bbg::commands::ParseTerminalCommand("ib");
+    EXPECT_TRUE(cmd_ib.toggle_ib_chat);
 }
 
 } // namespace
 
 int main() {
-    std::printf("=== Running Bloomberg Terminal C++20 Unit & Concurrency Tests ===\n");
+    std::printf("=== Running Bloomberg Terminal C++23 Unit & Concurrency Tests ===\n");
     TestLockFreeSPSCRingBuffer();
     TestBlackScholesAndPutCallParity();
     TestTechnicalIndicators();
     TestMarketSimulatorAndEMSXPortfolio();
+    TestFeedParserAndExportCrc32();
 
-    std::printf("=== Test Summary: %d PASSED, %d FAILED ===\n",
-                g_DynamicTestsPassed, g_DynamicTestsFailed);
+    std::printf("=== Test Summary: %d PASSED, %d FAILED ===\n", g_DynamicTestsPassed,
+                g_DynamicTestsFailed);
     return (g_DynamicTestsFailed == 0) ? 0 : 1;
 }

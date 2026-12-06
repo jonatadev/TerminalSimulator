@@ -42,7 +42,7 @@ int main(int, char**) {
     glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
 
-    GLFWwindow* window = glfwCreateWindow(1480, 880, "BLOOMBERG PROFESSIONAL TERMINAL v2.0 — C++20 (USSW / FA / GP / ALLQ / WEI / TOP)", nullptr, nullptr);
+    GLFWwindow* window = glfwCreateWindow(1480, 880, "BLOOMBERG PROFESSIONAL TERMINAL v3.0 — C++23 (USSW / FA / GP / ALLQ / WEI / TOP / OMON / PORT / IMAP / QUAD)", nullptr, nullptr);
     if (window == nullptr) {
         glfwTerminate();
         return 1;

@@ -1,5 +1,5 @@
 #pragma once
-#include "market_data.h"
+#include "market/market_simulator.h"
 #include <string>
 #include <string_view>
 #include <vector>
@@ -76,7 +76,7 @@ private:
     void RenderScreenQUAD();
     void RenderIBChatDrawer();
 
-    MarketSimulator sim_;
+    bbg::MarketSimulator sim_;
     ScreenMode current_screen_ = ScreenMode::USSW_SWAPS;
 
     // Command bar & Autocomplete state
