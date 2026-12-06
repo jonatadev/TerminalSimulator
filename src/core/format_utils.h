@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <charconv>
 #include <cmath>
@@ -75,10 +76,10 @@ namespace bbg {
         }
     }
 
-    if (dot_pos != std::string_view::npos) {
-        for (std::size_t i = dot_pos; i < raw.size() && out < max_out; ++i) {
-            buf[out++] = raw[i];
-        }
+    if (dot_pos != std::string_view::npos && out < max_out) {
+        const std::size_t frac_len = std::min(raw.size() - dot_pos, max_out - out);
+        std::memcpy(buf + out, raw.data() + dot_pos, frac_len);
+        out += frac_len;
     }
 
     buf[out] = '\0';
