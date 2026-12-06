@@ -15,7 +15,7 @@
 namespace bbg::feed {
 
 std::expected<double, FeedError> ParseBinanceTickerPrice(std::string_view payload) noexcept {
-    constexpr std::string_view kKey = "\"price\":\"";
+    constexpr std::string_view kKey = R"("price":")";
     const std::size_t key_pos = payload.find(kKey);
     if (key_pos == std::string_view::npos) {
         return std::unexpected(FeedError::ParseFailed);

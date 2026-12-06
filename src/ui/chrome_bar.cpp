@@ -4,8 +4,11 @@
 #include "imgui.h"
 #include "theme.h"
 
+#include <algorithm>
 #include <array>
 #include <cstdio>
+#include <cstring>
+#include <utility>
 
 namespace bbg::ui {
 
@@ -25,7 +28,7 @@ void RenderSecurityAndFunctionCombos(MarketSimulator& sim, AppState& state) {
     ImGui::SetNextItemWidth(182.0f);
     if (ImGui::BeginCombo("##EquityCombo", equities[static_cast<std::size_t>(eq_idx)].full_name.c_str())) {
         ImGui::PushStyleColor(ImGuiCol_Text, Colors::TextWhite);
-        for (int i = 0; i < static_cast<int>(equities.size()); ++i) {
+        for (int i = 0; std::cmp_less(i, equities.size()); ++i) {
             if (ImGui::Selectable(equities[static_cast<std::size_t>(i)].full_name.c_str(),
                                   i == eq_idx)) {
                 sim.SetActiveEquityIndex(i);
@@ -139,7 +142,11 @@ void RenderCommandAutocompletePopup(AppState& state, const ExecuteCommandFn& on_
             ImGui::TextColored(Colors::AmberBright, "[%-8.*s]",
                                static_cast<int>(item.category.size()), item.category.data());
             ImGui::SameLine(85.0f);
-            if (ImGui::Selectable(item.cmd.data(), false, 0, ImVec2(170.0f, 16.0f))) {
+            std::array<char, 64> cmd_z{};
+            const std::size_t copy_len = std::min(item.cmd.size(), cmd_z.size() - 1U);
+            std::memcpy(cmd_z.data(), item.cmd.data(), copy_len);
+            cmd_z[copy_len] = '\0';
+            if (ImGui::Selectable(cmd_z.data(), false, 0, ImVec2(170.0f, 16.0f))) {
                 on_execute(item.cmd);
                 state.command_bar.input_buf[0] = '\0';
             }

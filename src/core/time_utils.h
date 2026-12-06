@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <ctime>
 #include <string_view>
+#include <utility>
 
 namespace bbg {
 
@@ -31,8 +32,8 @@ namespace bbg {
         buf[0] = '\0';
         return {};
     }
-    const auto len = static_cast<std::size_t>(written) < buf_size ? static_cast<std::size_t>(written)
-                                                                  : (buf_size - 1);
+    const auto len = std::cmp_less(written, buf_size) ? static_cast<std::size_t>(written)
+                                                      : (buf_size - 1U);
     return std::string_view{buf, len};
 }
 

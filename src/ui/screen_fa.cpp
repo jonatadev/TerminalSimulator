@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdio>
+#include <utility>
 
 namespace bbg::ui {
 
@@ -70,7 +71,7 @@ void RenderFATabsBar(AppState& state) {
                                                        "4) C/F",      "5) Ratios",   "6) Segments",
                                                        "7) Addl",     "8) ESG",      "9) Custom"};
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(2.0f, 1.0f));
-    for (int i = 0; i < static_cast<int>(kMainTabs.size()); ++i) {
+    for (int i = 0; std::cmp_less(i, kMainTabs.size()); ++i) {
         if (i > 0) ImGui::SameLine();
         const bool active = (state.fa.main_tab == i);
         ImGui::PushStyleColor(ImGuiCol_Button,
@@ -85,7 +86,7 @@ void RenderFATabsBar(AppState& state) {
     constexpr std::array<const char*, 7> kSubTabs = {
         "11) Adj Highlights", "12) GAAP Highlights", "13) Key Ratios", "14) Mkt & Valuation",
         "15) Ent Value",      "16) Per Share",       "17) Stock Value"};
-    for (int i = 0; i < static_cast<int>(kSubTabs.size()); ++i) {
+    for (int i = 0; std::cmp_less(i, kSubTabs.size()); ++i) {
         if (i > 0) ImGui::SameLine();
         const bool active = (state.fa.sub_tab == i);
         ImGui::PushStyleColor(ImGuiCol_Button,
@@ -102,7 +103,7 @@ void RenderFATabsBar(AppState& state) {
 void RenderFASparklineModal(const MarketSimulator& sim, AppState& state) {
     const auto& eq = sim.GetActiveEquity();
     if (state.fa.selected_sparkline_row >= 0 &&
-        state.fa.selected_sparkline_row < static_cast<int>(eq.fa_rows.size())) {
+        std::cmp_less(state.fa.selected_sparkline_row, eq.fa_rows.size())) {
         ImGui::OpenPopup("FA Metric Historical Trend (GP)");
     }
     if (!ImGui::BeginPopupModal("FA Metric Historical Trend (GP)", nullptr,
@@ -196,7 +197,7 @@ void RenderFABottomNewsPanel(const MarketSimulator& sim, AppState& state) {
     ImGui::PushStyleColor(ImGuiCol_ChildBg, Colors::BgBlack);
     ImGui::BeginChild("##NewsListArea", ImVec2(0, 68.0f), true, ImGuiWindowFlags_NoScrollbar);
     const auto& news = sim.GetNews();
-    for (int i = 0; i < 3 && i < static_cast<int>(news.size()); ++i) {
+    for (int i = 0; i < 3 && std::cmp_less(i, news.size()); ++i) {
         const auto idx = static_cast<std::size_t>(i);
         ImGui::PushID(i);
         if (i == 0 || i == 2) {
@@ -231,7 +232,7 @@ void RenderFABottomNewsPanel(const MarketSimulator& sim, AppState& state) {
     ImGui::PopStyleColor();
 
     if (state.fa.selected_news_idx >= 0 &&
-        state.fa.selected_news_idx < static_cast<int>(news.size())) {
+        std::cmp_less(state.fa.selected_news_idx, news.size())) {
         ImGui::OpenPopup("Bloomberg News Story (BN)");
     }
     if (ImGui::BeginPopupModal("Bloomberg News Story (BN)", nullptr,

@@ -108,7 +108,7 @@ public:
 private:
     void EmitSimulatedTickBatch(std::mt19937& rng) noexcept;
 #if !defined(__EMSCRIPTEN__)
-    void WorkerLoop(std::stop_token stoken);
+    void WorkerLoop(const std::stop_token& stoken);
     void PollLiveWebQuotes();
 #endif
 
