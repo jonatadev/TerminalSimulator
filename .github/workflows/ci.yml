@@ -137,3 +137,44 @@ jobs:
 
       - name: Run CTest
         run: ctest --test-dir build --output-on-failure -V
+
+  sanitizers:
+    name: Sanitizers (${{ matrix.preset }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - preset: asan
+            flag: -DBBG_ENABLE_ASAN=ON
+          - preset: tsan
+            flag: -DBBG_ENABLE_TSAN=ON
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Ninja
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ninja-build
+
+      - name: Configure (${{ matrix.preset }})
+        env:
+          CC: clang
+          CXX: clang++
+        run: |
+          cmake -B build-${{ matrix.preset }} -G Ninja \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DBBG_WARNINGS_AS_ERRORS=ON \
+            -DBBG_BUILD_GUI=OFF \
+            -DBBG_BUILD_TESTS=ON \
+            ${{ matrix.flag }}
+
+      - name: Build
+        run: cmake --build build-${{ matrix.preset }} --parallel
+
+      - name: Run CTest under ${{ matrix.preset }}
+        env:
+          ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+          TSAN_OPTIONS: halt_on_error=1
+        run: ctest --test-dir build-${{ matrix.preset }} --output-on-failure -V

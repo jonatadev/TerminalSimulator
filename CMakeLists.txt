@@ -150,12 +150,24 @@ if(BBG_BUILD_GUI)
 endif()
 
 # ---------------------------------------------------------------------------
-# Automated Unit & Concurrency Test Suite
+# Automated Unit & Concurrency Test Suite (doctest + CTest)
 # ---------------------------------------------------------------------------
 if(BBG_BUILD_TESTS AND BUILD_TESTING)
+    set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
+    FetchContent_Declare(
+        doctest
+        GIT_REPOSITORY https://github.com/doctest/doctest.git
+        GIT_TAG v2.5.3
+        GIT_SHALLOW TRUE
+    )
+    set(DOCTEST_WITH_TESTS OFF CACHE BOOL "" FORCE)
+    set(DOCTEST_WITH_MAIN_IN_STATIC_LIB OFF CACHE BOOL "" FORCE)
+    FetchContent_MakeAvailable(doctest)
+
     add_executable(bloomberg_tests
         tests/unit_tests.cpp
     )
+    target_include_directories(bloomberg_tests SYSTEM PRIVATE ${doctest_SOURCE_DIR}/doctest)
     target_link_libraries(bloomberg_tests PRIVATE bbg_core)
     bbg_apply_strict_flags(bloomberg_tests)
 
