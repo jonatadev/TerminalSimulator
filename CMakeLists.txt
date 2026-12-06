@@ -61,6 +61,7 @@ add_library(bbg_core STATIC
     src/feed/binance_feed_client.cpp
     src/market/market_data_seed.cpp
     src/market/market_simulator.cpp
+    src/portfolio/portfolio_manager.cpp
 )
 target_include_directories(bbg_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(bbg_core PUBLIC Threads::Threads)

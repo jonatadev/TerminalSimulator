@@ -1,10 +1,10 @@
 #include "market/market_simulator.h"
 
 #include "commands/command_parser.h"
-#include "core/time_utils.h"
 #include "market/market_data_seed.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdio>
 #include <random>
@@ -12,8 +12,11 @@
 
 namespace bbg {
 
-MarketSimulator::MarketSimulator(std::unique_ptr<feed::IMarketFeedClient> feed_client)
-    : feed_client_(std::move(feed_client)) {
+MarketSimulator::MarketSimulator(std::unique_ptr<feed::IMarketFeedClient> feed_client,
+                                 std::shared_ptr<const IClock> clock)
+    : clock_(clock ? std::move(clock) : CreateDefaultClock()),
+      portfolio_manager_({}, {}, 2500000.0, 48250.0, clock_),
+      feed_client_(std::move(feed_client)) {
     auto seed = market::BuildInitialMarketSeed();
     ussw_rows_ = std::move(seed.ussw_rows);
     indices_ = std::move(seed.indices);
@@ -23,14 +26,27 @@ MarketSimulator::MarketSimulator(std::unique_ptr<feed::IMarketFeedClient> feed_c
     swaptions_ = std::move(seed.swaptions);
     equities_ = std::move(seed.equities);
     news_ = std::move(seed.news);
-    portfolio_ = std::move(seed.portfolio);
-    orders_ = std::move(seed.orders);
     heatmap_tiles_ = std::move(seed.heatmap_tiles);
     ib_messages_ = std::move(seed.ib_messages);
     fx_currencies_ = std::move(seed.fx_currencies);
     fx_matrix_ = seed.fx_matrix;
-    active_equity_idx_ = 0;
+    portfolio_manager_ = portfolio::PortfolioManager(
+        std::move(seed.portfolio), std::move(seed.orders), 2500000.0, 48250.0, clock_);
 
+    // Observer Pattern: decouple EMSX order execution from IB Chat notifications
+    portfolio_manager_.SetOrderExecutedCallback([this](const EMSXOrder& order) {
+        const std::string_view side_sv = ToString(order.side);
+        const std::string_view type_sv = ToString(order.order_type);
+        std::array<char, 160> alert_msg{};
+        std::snprintf(alert_msg.data(), alert_msg.size(),
+                      "*EMSX EXECUTION: %.*s %d %s @ $%.2f (%.*s) - Order #%d FILLED",
+                      static_cast<int>(side_sv.size()), side_sv.data(), order.quantity,
+                      order.ticker.c_str(), order.fill_price, static_cast<int>(type_sv.size()),
+                      type_sv.data(), order.order_id);
+        PostIBMessage("EMSX ROUTER", alert_msg.data(), true);
+    });
+
+    active_equity_idx_ = 0;
     RefreshAllCaches();
 
 #if defined(__EMSCRIPTEN__)
@@ -87,69 +103,15 @@ bool MarketSimulator::SelectEquityByTicker(std::string_view cmd) noexcept {
 std::expected<EMSXOrder, OrderError> MarketSimulator::SubmitEMSXOrder(OrderSide side, int qty,
                                                                       OrderType type,
                                                                       double limit_px) {
-    if (qty <= 0) {
-        return std::unexpected(OrderError::InvalidQuantity);
+    auto res = portfolio_manager_.SubmitOrder(GetActiveEquity(), side, qty, type, limit_px);
+    if (res.has_value()) {
+        ++revision_;
     }
-    if (type == OrderType::Limit && limit_px <= 0.0) {
-        return std::unexpected(OrderError::InvalidLimitPrice);
-    }
-
-    const auto& eq = GetActiveEquity();
-    const double fill_px =
-        (type == OrderType::Limit) ? limit_px : (side == OrderSide::Buy ? eq.ask : eq.bid);
-
-    char tbuf[16]{};
-    const std::string_view time_sv = FormatLocalTimeHMS(tbuf, sizeof(tbuf));
-
-    const int next_id = orders_.empty() ? 1001 : (orders_.back().order_id + 1);
-    EMSXOrder order{next_id, std::string(time_sv), side, eq.ticker, qty, type, fill_px,
-                    OrderStatus::Filled};
-    orders_.push_back(order);
-
-    const double notional = fill_px * static_cast<double>(qty);
-    if (side == OrderSide::Buy) {
-        cash_balance_usd_ -= notional;
-    } else {
-        cash_balance_usd_ += notional;
-    }
-
-    bool found = false;
-    for (auto& pos : portfolio_) {
-        if (pos.ticker == eq.ticker) {
-            found = true;
-            if (side == OrderSide::Buy) {
-                const double total_cost =
-                    pos.avg_cost * static_cast<double>(pos.quantity) + fill_px * qty;
-                pos.quantity += qty;
-                pos.avg_cost = (pos.quantity > 0) ? (total_cost / pos.quantity) : fill_px;
-            } else {
-                realized_pnl_usd_ += (fill_px - pos.avg_cost) * static_cast<double>(qty);
-                pos.quantity -= qty;
-            }
-            pos.current_price = eq.last_price;
-            break;
-        }
-    }
-    if (!found && side == OrderSide::Buy) {
-        portfolio_.push_back({eq.ticker, eq.short_name, qty, fill_px, eq.last_price, eq.change});
-    }
-
-    const std::string_view side_sv = ToString(side);
-    const std::string_view type_sv = ToString(type);
-    char alert_msg[160]{};
-    std::snprintf(alert_msg, sizeof(alert_msg),
-                  "*EMSX EXECUTION: %.*s %d %s @ $%.2f (%.*s) — Order #%d FILLED",
-                  static_cast<int>(side_sv.size()), side_sv.data(), qty, eq.ticker.c_str(), fill_px,
-                  static_cast<int>(type_sv.size()), type_sv.data(), next_id);
-    PostIBMessage("EMSX ROUTER", alert_msg, true);
-    ++revision_;
-    return order;
+    return res;
 }
 
 void MarketSimulator::PostIBMessage(std::string_view sender, std::string_view text, bool is_alert) {
-    char tbuf[16]{};
-    const std::string_view time_sv = FormatLocalTimeHMS(tbuf, sizeof(tbuf));
-    ib_messages_.push_back({std::string(time_sv), std::string(sender),
+    ib_messages_.push_back({clock_->FormatTimeHMS(), std::string(sender),
                             is_alert ? "EMSX / ALRT" : "TRADER DESK", std::string(text), is_alert});
     ++revision_;
 }
@@ -188,9 +150,9 @@ void MarketSimulator::PollLiveWebQuotes() {
         const double live_btc = result.value();
         (void)tick_queue_.Push({TickEvent::Type::EquityQuote, 5, 0.0, live_btc});
         std::scoped_lock lk(status_mutex_);
-        char sbuf[64]{};
-        std::snprintf(sbuf, sizeof(sbuf), "LIVE HTTPS FEED (BTC $%.2f)", live_btc);
-        last_web_feed_status_ = sbuf;
+        std::array<char, 64> sbuf{};
+        std::snprintf(sbuf.data(), sbuf.size(), "LIVE HTTPS FEED (BTC $%.2f)", live_btc);
+        last_web_feed_status_ = sbuf.data();
     }
 }
 
@@ -312,12 +274,7 @@ bool MarketSimulator::UpdateUIState(float dt) {
                 eq.order_book[b].bid_price = eq.bid - step;
                 eq.order_book[b].ask_price = eq.ask + step;
             }
-            for (auto& pos : portfolio_) {
-                if (pos.ticker == eq.ticker) {
-                    pos.current_price = eq.last_price;
-                    pos.day_change = eq.change;
-                }
-            }
+            portfolio_manager_.OnEquityPriceUpdated(eq.ticker, eq.last_price, eq.change);
             for (auto& tile : heatmap_tiles_) {
                 if (tile.ticker == eq.ticker) {
                     tile.last_price = eq.last_price;
