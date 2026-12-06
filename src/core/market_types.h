@@ -7,6 +7,7 @@
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <variant>
 #include <vector>
 
 namespace bbg {
@@ -56,19 +57,34 @@ enum class OrderError : std::uint8_t {
     return "Unknown order error";
 }
 
-struct TickEvent {
-    enum class Type : std::uint8_t {
-        UsswRate = 0,
-        IndexPrice = 1,
-        EquityQuote = 2,
-        FxRate = 3,
-    };
+// Overloaded visitor helper for exhaustive std::visit pattern matching.
+template <class... Ts>
+struct Overloaded : Ts... {
+    using Ts::operator()...;
+};
 
-    Type type = Type::UsswRate;
+struct UsswRateTick {
+    int row_index = 0;
+    double delta = 0.0;
+};
+
+struct IndexPriceTick {
     int index = 0;
+    double delta = 0.0;
+};
+
+struct EquityQuoteTick {
+    int equity_index = 0;
     double delta = 0.0;
     double abs_price = 0.0;
 };
+
+struct FxRateTick {
+    int currency_index = 1;
+    double delta = 0.0;
+};
+
+using TickEvent = std::variant<UsswRateTick, IndexPriceTick, EquityQuoteTick, FxRateTick>;
 static_assert(std::is_trivially_copyable_v<TickEvent>, "TickEvent must be trivially copyable");
 
 struct RatePair {

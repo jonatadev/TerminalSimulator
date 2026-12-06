@@ -4,6 +4,7 @@
 #include "core/market_types.h"
 #include "core/spsc_ring_buffer.h"
 #include "feed/market_feed_client.h"
+#include "market/tick_generator.h"
 #include "portfolio/portfolio_manager.h"
 
 #include <array>
@@ -26,7 +27,9 @@ class MarketSimulator {
 public:
     explicit MarketSimulator(
         std::unique_ptr<feed::IMarketFeedClient> feed_client = feed::CreateDefaultFeedClient(),
-        std::shared_ptr<const IClock> clock = CreateDefaultClock());
+        std::shared_ptr<const IClock> clock = CreateDefaultClock(),
+        std::unique_ptr<market::ITickGenerator> tick_generator =
+            market::CreateDefaultTickGenerator());
     ~MarketSimulator() = default;
 
     MarketSimulator(const MarketSimulator&) = delete;
@@ -123,7 +126,7 @@ public:
     }
 
 private:
-    void EmitSimulatedTickBatch(std::mt19937& rng) noexcept;
+    void EmitSimulatedTickBatch() noexcept;
 #if !defined(__EMSCRIPTEN__)
     void WorkerLoop(const std::stop_token& stoken);
     void PollLiveWebQuotes();
@@ -152,11 +155,11 @@ private:
     std::atomic<long long> total_ticks_processed_{0};
 
     std::unique_ptr<feed::IMarketFeedClient> feed_client_;
+    std::unique_ptr<market::ITickGenerator> tick_generator_;
     SPSCRingBuffer<TickEvent, 1024> tick_queue_;
     mutable std::mutex status_mutex_;
     std::string last_web_feed_status_ = "SIM + LIVE REST READY";
 #if defined(__EMSCRIPTEN__)
-    std::mt19937 wasm_rng_{42};
     float wasm_tick_accum_s_ = 0.0f;
 #else
     std::mutex worker_sleep_mutex_;

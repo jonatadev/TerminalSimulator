@@ -18,7 +18,7 @@ namespace {
 
 void BM_SPSCRingBuffer_PushPop(benchmark::State& state) {
     bbg::SPSCRingBuffer<bbg::TickEvent, 1024> ring;
-    const bbg::TickEvent in{bbg::TickEvent::Type::EquityQuote, 1, 0.01, 0.0};
+    const bbg::TickEvent in = bbg::EquityQuoteTick{1, 0.01, 0.0};
     bbg::TickEvent out{};
 
     for (auto _ : state) {

@@ -13,10 +13,13 @@
 namespace bbg {
 
 MarketSimulator::MarketSimulator(std::unique_ptr<feed::IMarketFeedClient> feed_client,
-                                 std::shared_ptr<const IClock> clock)
+                                 std::shared_ptr<const IClock> clock,
+                                 std::unique_ptr<market::ITickGenerator> tick_generator)
     : clock_(clock ? std::move(clock) : CreateDefaultClock()),
       portfolio_manager_({}, {}, 2500000.0, 48250.0, clock_),
-      feed_client_(std::move(feed_client)) {
+      feed_client_(std::move(feed_client)),
+      tick_generator_(tick_generator ? std::move(tick_generator)
+                                     : market::CreateDefaultTickGenerator()) {
     auto seed = market::BuildInitialMarketSeed();
     ussw_rows_ = std::move(seed.ussw_rows);
     indices_ = std::move(seed.indices);
@@ -116,28 +119,13 @@ void MarketSimulator::PostIBMessage(std::string_view sender, std::string_view te
     ++revision_;
 }
 
-void MarketSimulator::EmitSimulatedTickBatch(std::mt19937& rng) noexcept {
-    std::uniform_int_distribution<int> row_dist(0, 6);
-    std::uniform_int_distribution<int> idx_dist(0, 3);
-    std::uniform_int_distribution<int> eq_dist(0, 5);
-    std::uniform_int_distribution<int> fx_dist(1, 7);
-    std::uniform_int_distribution<int> dir_dist(0, 1);
-
-    const int r = row_dist(rng);
-    const double delta = (dir_dist(rng) == 1) ? 0.001 : -0.001;
-    (void)tick_queue_.Push({TickEvent::Type::UsswRate, r, delta, 0.0});
-
-    const int i = idx_dist(rng);
-    const double idx_delta = (dir_dist(rng) == 1) ? 0.25 : -0.25;
-    (void)tick_queue_.Push({TickEvent::Type::IndexPrice, i, idx_delta, 0.0});
-
-    const int e = eq_dist(rng);
-    const double eq_delta = (dir_dist(rng) == 1) ? 0.01 : -0.01;
-    (void)tick_queue_.Push({TickEvent::Type::EquityQuote, e, eq_delta, 0.0});
-
-    const int fx_i = fx_dist(rng);
-    const double fx_delta = (dir_dist(rng) == 1) ? 0.0003 : -0.0003;
-    (void)tick_queue_.Push({TickEvent::Type::FxRate, fx_i, fx_delta, 0.0});
+void MarketSimulator::EmitSimulatedTickBatch() noexcept {
+    if (!tick_generator_) {
+        return;
+    }
+    for (const auto& ev : tick_generator_->NextBatch()) {
+        (void)tick_queue_.Push(ev);
+    }
 }
 
 #if !defined(__EMSCRIPTEN__)
@@ -148,7 +136,7 @@ void MarketSimulator::PollLiveWebQuotes() {
     const auto result = feed_client_->FetchBtcUsdSpot();
     if (result.has_value()) {
         const double live_btc = result.value();
-        (void)tick_queue_.Push({TickEvent::Type::EquityQuote, 5, 0.0, live_btc});
+        (void)tick_queue_.Push(EquityQuoteTick{5, 0.0, live_btc});
         std::scoped_lock lk(status_mutex_);
         std::array<char, 64> sbuf{};
         std::snprintf(sbuf.data(), sbuf.size(), "LIVE HTTPS FEED (BTC $%.2f)", live_btc);
@@ -157,7 +145,6 @@ void MarketSimulator::PollLiveWebQuotes() {
 }
 
 void MarketSimulator::WorkerLoop(const std::stop_token& stoken) {
-    std::mt19937 rng(42);
     int cycle = 0;
     std::unique_lock<std::mutex> sleep_lock(worker_sleep_mutex_);
     while (!stoken.stop_requested()) {
@@ -170,7 +157,7 @@ void MarketSimulator::WorkerLoop(const std::stop_token& stoken) {
             continue;
         }
 
-        EmitSimulatedTickBatch(rng);
+        EmitSimulatedTickBatch();
 
         ++cycle;
         if (cycle % 10 == 1 && live_web_api_enabled_.load(std::memory_order_relaxed)) {
@@ -190,7 +177,7 @@ bool MarketSimulator::UpdateUIState(float dt) {
         wasm_tick_accum_s_ += dt;
         if (wasm_tick_accum_s_ >= 0.35f) {
             wasm_tick_accum_s_ = 0.0f;
-            EmitSimulatedTickBatch(wasm_rng_);
+            EmitSimulatedTickBatch();
         }
     }
 #endif
@@ -229,66 +216,79 @@ bool MarketSimulator::UpdateUIState(float dt) {
         ++revision_;
         total_ticks_processed_.fetch_add(1, std::memory_order_relaxed);
 
-        if (ev.type == TickEvent::Type::UsswRate && ev.index >= 0 &&
-            std::cmp_less(ev.index, ussw_rows_.size())) {
-            auto& rp = ussw_rows_[static_cast<std::size_t>(ev.index)].swap_mid;
-            rp.value += ev.delta;
-            rp.change += ev.delta;
-            rp.flash_dir = (ev.delta >= 0.0 ? 1 : -1);
-            rp.flash_timer = 0.50f;
-            rp.RefreshCache(3, 3);
-        } else if (ev.type == TickEvent::Type::IndexPrice && ev.index >= 0 &&
-                   std::cmp_less(ev.index, indices_.size())) {
-            const auto idx_u = static_cast<std::size_t>(ev.index);
-            auto& idx = indices_[idx_u];
-            idx.price += ev.delta;
-            idx.change += ev.delta;
-            idx.flash_dir = (ev.delta >= 0.0 ? 1 : -1);
-            idx.flash_timer = 0.50f;
-            if (idx_u < world_indices_.size()) {
-                world_indices_[idx_u].price = idx.price;
-                world_indices_[idx_u].change = idx.change;
-            }
-        } else if (ev.type == TickEvent::Type::EquityQuote && ev.index >= 0 &&
-                   std::cmp_less(ev.index, equities_.size())) {
-            auto& eq = equities_[static_cast<std::size_t>(ev.index)];
-            double delta = ev.delta;
-            if (ev.abs_price > 0.0) {
-                delta = ev.abs_price - eq.last_price;
-                eq.last_price = ev.abs_price;
-            } else {
-                eq.last_price += delta;
-            }
-            eq.change += delta;
-            eq.bid = eq.last_price - 0.01;
-            eq.ask = eq.last_price + 0.01;
-            eq.volume += 100;
-            if (!eq.price_history.empty()) {
-                eq.price_history.back() = eq.last_price;
-                eq.ohlc_close.back() = eq.last_price;
-                eq.ohlc_high.back() = std::max(eq.ohlc_high.back(), eq.last_price);
-                eq.ohlc_low.back() = std::min(eq.ohlc_low.back(), eq.last_price);
-            }
-            for (std::size_t b = 0; b < eq.order_book.size(); ++b) {
-                const double step = static_cast<double>(b) * 0.01;
-                eq.order_book[b].bid_price = eq.bid - step;
-                eq.order_book[b].ask_price = eq.ask + step;
-            }
-            portfolio_manager_.OnEquityPriceUpdated(eq.ticker, eq.last_price, eq.change);
-            for (auto& tile : heatmap_tiles_) {
-                if (tile.ticker == eq.ticker) {
-                    tile.last_price = eq.last_price;
-                }
-            }
-        } else if (ev.type == TickEvent::Type::FxRate && ev.index >= 1 && ev.index < 8) {
-            const auto fx_u = static_cast<std::size_t>(ev.index);
-            fx_matrix_[0][fx_u] *= (1.0 + ev.delta);
-            for (std::size_t r = 0; r < 8; ++r) {
-                for (std::size_t c = 0; c < 8; ++c) {
-                    fx_matrix_[r][c] = fx_matrix_[0][c] / fx_matrix_[0][r];
-                }
-            }
-        }
+        std::visit(
+            Overloaded{
+                [&](const UsswRateTick& tick) {
+                    if (tick.row_index >= 0 && std::cmp_less(tick.row_index, ussw_rows_.size())) {
+                        auto& rp = ussw_rows_[static_cast<std::size_t>(tick.row_index)].swap_mid;
+                        rp.value += tick.delta;
+                        rp.change += tick.delta;
+                        rp.flash_dir = (tick.delta >= 0.0 ? 1 : -1);
+                        rp.flash_timer = 0.50f;
+                        rp.RefreshCache(3, 3);
+                    }
+                },
+                [&](const IndexPriceTick& tick) {
+                    if (tick.index >= 0 && std::cmp_less(tick.index, indices_.size())) {
+                        const auto idx_u = static_cast<std::size_t>(tick.index);
+                        auto& idx = indices_[idx_u];
+                        idx.price += tick.delta;
+                        idx.change += tick.delta;
+                        idx.flash_dir = (tick.delta >= 0.0 ? 1 : -1);
+                        idx.flash_timer = 0.50f;
+                        if (idx_u < world_indices_.size()) {
+                            world_indices_[idx_u].price = idx.price;
+                            world_indices_[idx_u].change = idx.change;
+                        }
+                    }
+                },
+                [&](const EquityQuoteTick& tick) {
+                    if (tick.equity_index < 0 || !std::cmp_less(tick.equity_index, equities_.size())) {
+                        return;
+                    }
+                    auto& eq = equities_[static_cast<std::size_t>(tick.equity_index)];
+                    double delta = tick.delta;
+                    if (tick.abs_price > 0.0) {
+                        delta = tick.abs_price - eq.last_price;
+                        eq.last_price = tick.abs_price;
+                    } else {
+                        eq.last_price += delta;
+                    }
+                    eq.change += delta;
+                    eq.bid = eq.last_price - 0.01;
+                    eq.ask = eq.last_price + 0.01;
+                    eq.volume += 100;
+                    if (!eq.price_history.empty()) {
+                        eq.price_history.back() = eq.last_price;
+                        eq.ohlc_close.back() = eq.last_price;
+                        eq.ohlc_high.back() = std::max(eq.ohlc_high.back(), eq.last_price);
+                        eq.ohlc_low.back() = std::min(eq.ohlc_low.back(), eq.last_price);
+                    }
+                    for (std::size_t b = 0; b < eq.order_book.size(); ++b) {
+                        const double step = static_cast<double>(b) * 0.01;
+                        eq.order_book[b].bid_price = eq.bid - step;
+                        eq.order_book[b].ask_price = eq.ask + step;
+                    }
+                    portfolio_manager_.OnEquityPriceUpdated(eq.ticker, eq.last_price, eq.change);
+                    for (auto& tile : heatmap_tiles_) {
+                        if (tile.ticker == eq.ticker) {
+                            tile.last_price = eq.last_price;
+                        }
+                    }
+                },
+                [&](const FxRateTick& tick) {
+                    if (tick.currency_index >= 1 && tick.currency_index < 8) {
+                        const auto fx_u = static_cast<std::size_t>(tick.currency_index);
+                        fx_matrix_[0][fx_u] *= (1.0 + tick.delta);
+                        for (std::size_t r = 0; r < 8; ++r) {
+                            for (std::size_t c = 0; c < 8; ++c) {
+                                fx_matrix_[r][c] = fx_matrix_[0][c] / fx_matrix_[0][r];
+                            }
+                        }
+                    }
+                },
+            },
+            ev);
     }
 
     return any_visual_change;

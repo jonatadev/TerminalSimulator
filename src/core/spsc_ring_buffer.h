@@ -3,20 +3,31 @@
 #include <array>
 #include <atomic>
 #include <bit>
+#include <concepts>
 #include <cstddef>
 #include <type_traits>
 
 namespace bbg {
 
-// Cache-line-padded lock-free Single-Producer Single-Consumer (SPSC) Ring Buffer.
-// Uses power-of-two bitmasking and cached peer indices to minimize inter-core cache-line bouncing.
-template <typename T, std::size_t Capacity>
+/**
+ * @brief C++20 concept constraining lock-free ring buffer payloads.
+ */
+template <typename T>
+concept LockFreePayload =
+    std::is_trivially_copyable_v<T> && std::default_initializable<T>;
+
+/**
+ * @brief Cache-line-padded lock-free Single-Producer Single-Consumer (SPSC) Ring Buffer.
+ * @tparam T Trivially copyable payload type satisfying LockFreePayload.
+ * @tparam Capacity Power-of-two ring size (>= 2); usable slots = Capacity - 1.
+ * @thread_safety Wait-free for exactly one producer thread calling Push() and one consumer
+ *                thread calling Pop() concurrently.
+ */
+template <LockFreePayload T, std::size_t Capacity>
 class SPSCRingBuffer {
 public:
     static_assert(Capacity >= 2 && std::has_single_bit(Capacity),
                   "SPSCRingBuffer capacity must be a power of two >= 2");
-    static_assert(std::is_trivially_copyable_v<T>,
-                  "SPSCRingBuffer requires trivially copyable elements for lock-free transport");
 
     [[nodiscard]] bool Push(const T& item) noexcept {
         const std::size_t w = write_idx_.load(std::memory_order_relaxed);
