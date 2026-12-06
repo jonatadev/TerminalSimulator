@@ -131,6 +131,7 @@ if(BBG_BUILD_GUI)
         src/theme.cpp
         src/terminal_app.cpp
         src/ui/chrome_bar.cpp
+        src/ui/screen_registry.cpp
         src/ui/screen_ussw.cpp
         src/ui/screen_fa.cpp
         src/ui/screen_gp.cpp

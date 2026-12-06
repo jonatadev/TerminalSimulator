@@ -6,6 +6,8 @@
 #include <cstdint>
 #include <expected>
 #include <filesystem>
+#include <memory>
+#include <string>
 #include <string_view>
 
 namespace bbg::export_engine {
@@ -39,6 +41,46 @@ struct ExportResult {
     std::uint32_t crc32 = 0;
     std::size_t bytes_written = 0;
 };
+
+/**
+ * @brief Strategy interface for serializing financial analysis reports into arbitrary formats.
+ */
+class IReportFormatter {
+public:
+    virtual ~IReportFormatter() = default;
+
+    [[nodiscard]] virtual std::string BuildFilename(const EquityProfile& eq) const = 0;
+    [[nodiscard]] virtual std::string FormatPayload(const EquityProfile& eq) const = 0;
+};
+
+/**
+ * @brief CSV / Excel (XLTP) report formatting strategy.
+ */
+class CsvReportFormatter final : public IReportFormatter {
+public:
+    explicit CsvReportFormatter(std::string_view suffix = "CSV") noexcept : suffix_(suffix) {}
+
+    [[nodiscard]] std::string BuildFilename(const EquityProfile& eq) const override;
+    [[nodiscard]] std::string FormatPayload(const EquityProfile& eq) const override;
+
+private:
+    std::string_view suffix_;
+};
+
+/**
+ * @brief Standalone dark-themed HTML report formatting strategy.
+ */
+class HtmlReportFormatter final : public IReportFormatter {
+public:
+    [[nodiscard]] std::string BuildFilename(const EquityProfile& eq) const override;
+    [[nodiscard]] std::string FormatPayload(const EquityProfile& eq) const override;
+};
+
+[[nodiscard]] std::unique_ptr<IReportFormatter> CreateReportFormatter(ExportFormat format);
+
+[[nodiscard]] std::expected<ExportResult, ExportError> ExportWithFormatter(
+    const EquityProfile& eq, const IReportFormatter& formatter,
+    const std::filesystem::path& output_dir = "exports");
 
 [[nodiscard]] std::expected<ExportResult, ExportError> ExportFinancialAnalysis(
     const EquityProfile& eq, ExportFormat format,
