@@ -3,6 +3,8 @@
 #include <array>
 #include <charconv>
 #include <cmath>
+#include <cstdlib>
+#include <cstring>
 #include <string_view>
 
 #if defined(_WIN32)
@@ -27,10 +29,25 @@ std::expected<double, FeedError> ParseBinanceTickerPrice(std::string_view payloa
 
     const std::string_view num_sv = payload.substr(val_start, val_end - val_start);
     double price = 0.0;
+#if defined(_LIBCPP_VERSION)
+    // LLVM libc++ (used by Emscripten) does not implement floating-point std::from_chars yet.
+    if (num_sv.size() >= 64U) {
+        return std::unexpected(FeedError::ParseFailed);
+    }
+    std::array<char, 64> tmp{};
+    std::memcpy(tmp.data(), num_sv.data(), num_sv.size());
+    tmp[num_sv.size()] = '\0';
+    char* end_ptr = nullptr;
+    price = std::strtod(tmp.data(), &end_ptr);
+    if (end_ptr != tmp.data() + num_sv.size()) {
+        return std::unexpected(FeedError::ParseFailed);
+    }
+#else
     const auto [ptr, ec] = std::from_chars(num_sv.data(), num_sv.data() + num_sv.size(), price);
     if (ec != std::errc{} || ptr != num_sv.data() + num_sv.size()) {
         return std::unexpected(FeedError::ParseFailed);
     }
+#endif
     if (!std::isfinite(price) || price <= 100.0) {
         return std::unexpected(FeedError::InvalidPrice);
     }

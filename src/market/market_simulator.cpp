@@ -32,7 +32,11 @@ MarketSimulator::MarketSimulator(std::unique_ptr<feed::IMarketFeedClient> feed_c
 
     RefreshAllCaches();
 
+#if defined(__EMSCRIPTEN__)
+    last_web_feed_status_ = "WASM LIVE SIM (WEBGL2)";
+#else
     worker_thread_ = std::jthread([this](std::stop_token stoken) { WorkerLoop(stoken); });
+#endif
 }
 
 void MarketSimulator::RefreshAllCaches() noexcept {
@@ -149,6 +153,31 @@ void MarketSimulator::PostIBMessage(std::string_view sender, std::string_view te
     ++revision_;
 }
 
+void MarketSimulator::EmitSimulatedTickBatch(std::mt19937& rng) noexcept {
+    std::uniform_int_distribution<int> row_dist(0, 6);
+    std::uniform_int_distribution<int> idx_dist(0, 3);
+    std::uniform_int_distribution<int> eq_dist(0, 5);
+    std::uniform_int_distribution<int> fx_dist(1, 7);
+    std::uniform_int_distribution<int> dir_dist(0, 1);
+
+    const int r = row_dist(rng);
+    const double delta = (dir_dist(rng) == 1) ? 0.001 : -0.001;
+    (void)tick_queue_.Push({TickEvent::Type::UsswRate, r, delta, 0.0});
+
+    const int i = idx_dist(rng);
+    const double idx_delta = (dir_dist(rng) == 1) ? 0.25 : -0.25;
+    (void)tick_queue_.Push({TickEvent::Type::IndexPrice, i, idx_delta, 0.0});
+
+    const int e = eq_dist(rng);
+    const double eq_delta = (dir_dist(rng) == 1) ? 0.01 : -0.01;
+    (void)tick_queue_.Push({TickEvent::Type::EquityQuote, e, eq_delta, 0.0});
+
+    const int fx_i = fx_dist(rng);
+    const double fx_delta = (dir_dist(rng) == 1) ? 0.0003 : -0.0003;
+    (void)tick_queue_.Push({TickEvent::Type::FxRate, fx_i, fx_delta, 0.0});
+}
+
+#if !defined(__EMSCRIPTEN__)
 void MarketSimulator::PollLiveWebQuotes() {
     if (!feed_client_) {
         return;
@@ -166,12 +195,6 @@ void MarketSimulator::PollLiveWebQuotes() {
 
 void MarketSimulator::WorkerLoop(std::stop_token stoken) {
     std::mt19937 rng(42);
-    std::uniform_int_distribution<int> row_dist(0, 6);
-    std::uniform_int_distribution<int> idx_dist(0, 3);
-    std::uniform_int_distribution<int> eq_dist(0, 5);
-    std::uniform_int_distribution<int> fx_dist(1, 7);
-    std::uniform_int_distribution<int> dir_dist(0, 1);
-
     int cycle = 0;
     std::unique_lock<std::mutex> sleep_lock(worker_sleep_mutex_);
     while (!stoken.stop_requested()) {
@@ -184,21 +207,7 @@ void MarketSimulator::WorkerLoop(std::stop_token stoken) {
             continue;
         }
 
-        const int r = row_dist(rng);
-        const double delta = (dir_dist(rng) == 1) ? 0.001 : -0.001;
-        (void)tick_queue_.Push({TickEvent::Type::UsswRate, r, delta, 0.0});
-
-        const int i = idx_dist(rng);
-        const double idx_delta = (dir_dist(rng) == 1) ? 0.25 : -0.25;
-        (void)tick_queue_.Push({TickEvent::Type::IndexPrice, i, idx_delta, 0.0});
-
-        const int e = eq_dist(rng);
-        const double eq_delta = (dir_dist(rng) == 1) ? 0.01 : -0.01;
-        (void)tick_queue_.Push({TickEvent::Type::EquityQuote, e, eq_delta, 0.0});
-
-        const int fx_i = fx_dist(rng);
-        const double fx_delta = (dir_dist(rng) == 1) ? 0.0003 : -0.0003;
-        (void)tick_queue_.Push({TickEvent::Type::FxRate, fx_i, fx_delta, 0.0});
+        EmitSimulatedTickBatch(rng);
 
         ++cycle;
         if (cycle % 10 == 1 && live_web_api_enabled_.load(std::memory_order_relaxed)) {
@@ -208,9 +217,20 @@ void MarketSimulator::WorkerLoop(std::stop_token stoken) {
         }
     }
 }
+#endif
 
 bool MarketSimulator::UpdateUIState(float dt) {
     bool any_visual_change = false;
+
+#if defined(__EMSCRIPTEN__)
+    if (live_ticks_enabled_.load(std::memory_order_relaxed)) {
+        wasm_tick_accum_s_ += dt;
+        if (wasm_tick_accum_s_ >= 0.35f) {
+            wasm_tick_accum_s_ = 0.0f;
+            EmitSimulatedTickBatch(wasm_rng_);
+        }
+    }
+#endif
 
     for (auto& row : ussw_rows_) {
         auto decay = [&](RatePair& rp) {
