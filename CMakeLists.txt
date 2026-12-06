@@ -1,113 +1,154 @@
-cmake_minimum_required(VERSION 3.20)
+cmake_minimum_required(VERSION 3.21)
 project(BloombergTerminalCpp VERSION 3.0.0 LANGUAGES CXX C)
 
-set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-enable_testing()
+option(BBG_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
+option(BBG_BUILD_GUI "Build the OpenGL/ImGui desktop application" ON)
+option(BBG_BUILD_TESTS "Build automated unit tests" ON)
+option(BBG_BUILD_BENCHMARKS "Build Google Benchmark micro-benchmarks" OFF)
+option(BBG_ENABLE_ASAN "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
+option(BBG_ENABLE_TSAN "Enable ThreadSanitizer" OFF)
+
+if(BBG_ENABLE_ASAN AND BBG_ENABLE_TSAN)
+    message(FATAL_ERROR "BBG_ENABLE_ASAN and BBG_ENABLE_TSAN cannot be enabled simultaneously.")
+endif()
+
+include(CTest)
 include(FetchContent)
 
-# 1. Fetch GLFW (Cross-platform windowing & input for Windows/Linux)
-set(GLFW_BUILD_DOCS OFF CACHE BOOL "" FORCE)
-set(GLFW_BUILD_TESTS OFF CACHE BOOL "" FORCE)
-set(GLFW_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
-set(GLFW_INSTALL OFF CACHE BOOL "" FORCE)
-
-FetchContent_Declare(
-    glfw
-    GIT_REPOSITORY https://github.com/glfw/glfw.git
-    GIT_TAG 3.4
-    GIT_SHALLOW TRUE
-)
-FetchContent_MakeAvailable(glfw)
-
-# 2. Fetch Dear ImGui (Docking branch for multi-window docking & viewports)
-FetchContent_Declare(
-    imgui
-    GIT_REPOSITORY https://github.com/ocornut/imgui.git
-    GIT_TAG v1.91.5-docking
-    GIT_SHALLOW TRUE
-)
-FetchContent_MakeAvailable(imgui)
-
-# 3. Fetch ImPlot (Financial charts, yield curves, candlesticks)
-FetchContent_Declare(
-    implot
-    GIT_REPOSITORY https://github.com/epezent/implot.git
-    GIT_TAG v0.16
-    GIT_SHALLOW TRUE
-)
-FetchContent_MakeAvailable(implot)
-
-find_package(OpenGL REQUIRED)
 find_package(Threads REQUIRED)
 
-set(IMGUI_SOURCES
-    ${imgui_SOURCE_DIR}/imgui.cpp
-    ${imgui_SOURCE_DIR}/imgui_demo.cpp
-    ${imgui_SOURCE_DIR}/imgui_draw.cpp
-    ${imgui_SOURCE_DIR}/imgui_tables.cpp
-    ${imgui_SOURCE_DIR}/imgui_widgets.cpp
-    ${imgui_SOURCE_DIR}/backends/imgui_impl_glfw.cpp
-    ${imgui_SOURCE_DIR}/backends/imgui_impl_opengl3.cpp
-)
+function(bbg_apply_strict_flags target_name)
+    if(MSVC)
+        # /wd4324: intentional cache-line padding via alignas(64) in lock-free structures
+        target_compile_options(${target_name} PRIVATE /W4 /utf-8 /wd4324)
+        target_compile_definitions(${target_name} PRIVATE _CRT_SECURE_NO_WARNINGS NOMINMAX)
+        if(BBG_WARNINGS_AS_ERRORS)
+            target_compile_options(${target_name} PRIVATE /WX)
+        endif()
+    else()
+        target_compile_options(${target_name} PRIVATE -Wall -Wextra -Wpedantic)
+        if(BBG_WARNINGS_AS_ERRORS)
+            target_compile_options(${target_name} PRIVATE -Werror)
+        endif()
+    endif()
 
-set(IMPLOT_SOURCES
-    ${implot_SOURCE_DIR}/implot.cpp
-    ${implot_SOURCE_DIR}/implot_items.cpp
-)
+    if(BBG_ENABLE_ASAN)
+        if(MSVC)
+            target_compile_options(${target_name} PRIVATE /fsanitize=address)
+        else()
+            target_compile_options(${target_name} PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+            target_link_options(${target_name} PRIVATE -fsanitize=address,undefined)
+        endif()
+    elseif(BBG_ENABLE_TSAN)
+        if(NOT MSVC)
+            target_compile_options(${target_name} PRIVATE -fsanitize=thread -fno-omit-frame-pointer)
+            target_link_options(${target_name} PRIVATE -fsanitize=thread)
+        endif()
+    endif()
+endfunction()
 
-set(APP_SOURCES
-    src/main.cpp
-    src/theme.cpp
-    src/market_data.cpp
-    src/terminal_app.cpp
-)
-
-# Strict C++20 compiler warnings on our own source files
-if(MSVC)
-    set(STRICT_CXX_FLAGS /W4)
-else()
-    set(STRICT_CXX_FLAGS -Wall -Wextra -Wpedantic)
-endif()
-set_source_files_properties(${APP_SOURCES} tests/unit_tests.cpp PROPERTIES COMPILE_OPTIONS "${STRICT_CXX_FLAGS}")
-
-add_executable(bloomberg_terminal
-    ${APP_SOURCES}
-    ${IMGUI_SOURCES}
-    ${IMPLOT_SOURCES}
-)
-
-target_include_directories(bloomberg_terminal PRIVATE
-    src
-    ${imgui_SOURCE_DIR}
-    ${imgui_SOURCE_DIR}/backends
-    ${implot_SOURCE_DIR}
-)
-
-target_link_libraries(bloomberg_terminal PRIVATE
-    glfw
-    OpenGL::GL
-    Threads::Threads
-)
-
-# Automated C++20 Unit & Concurrency Test Suite Target
-add_executable(bloomberg_tests
-    tests/unit_tests.cpp
+# ---------------------------------------------------------------------------
+# Headless Domain & Quantitative Engine Library (bbg_core)
+# ---------------------------------------------------------------------------
+add_library(bbg_core STATIC
     src/market_data.cpp
 )
-
-target_include_directories(bloomberg_tests PRIVATE src)
-target_link_libraries(bloomberg_tests PRIVATE Threads::Threads)
-
+target_include_directories(bbg_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(bbg_core PUBLIC Threads::Threads)
 if(WIN32)
-    target_link_libraries(bloomberg_terminal PRIVATE gdi32 dwmapi winhttp)
-    target_link_libraries(bloomberg_tests PRIVATE winhttp)
-    if(MINGW)
-        target_link_options(bloomberg_terminal PRIVATE -static -static-libgcc -static-libstdc++)
-        target_link_options(bloomberg_tests PRIVATE -static -static-libgcc -static-libstdc++)
+    target_link_libraries(bbg_core PUBLIC winhttp)
+endif()
+bbg_apply_strict_flags(bbg_core)
+
+# ---------------------------------------------------------------------------
+# Desktop GUI Application (Dear ImGui + ImPlot + GLFW + OpenGL 3.3)
+# ---------------------------------------------------------------------------
+if(BBG_BUILD_GUI)
+    set(GLFW_BUILD_DOCS OFF CACHE BOOL "" FORCE)
+    set(GLFW_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+    set(GLFW_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+    set(GLFW_INSTALL OFF CACHE BOOL "" FORCE)
+
+    FetchContent_Declare(
+        glfw
+        GIT_REPOSITORY https://github.com/glfw/glfw.git
+        GIT_TAG 3.4
+        GIT_SHALLOW TRUE
+    )
+    FetchContent_MakeAvailable(glfw)
+
+    FetchContent_Declare(
+        imgui
+        GIT_REPOSITORY https://github.com/ocornut/imgui.git
+        GIT_TAG v1.91.5-docking
+        GIT_SHALLOW TRUE
+    )
+    FetchContent_MakeAvailable(imgui)
+
+    FetchContent_Declare(
+        implot
+        GIT_REPOSITORY https://github.com/epezent/implot.git
+        GIT_TAG v0.16
+        GIT_SHALLOW TRUE
+    )
+    FetchContent_MakeAvailable(implot)
+
+    find_package(OpenGL REQUIRED)
+
+    add_library(bbg_imgui_implot STATIC
+        ${imgui_SOURCE_DIR}/imgui.cpp
+        ${imgui_SOURCE_DIR}/imgui_draw.cpp
+        ${imgui_SOURCE_DIR}/imgui_tables.cpp
+        ${imgui_SOURCE_DIR}/imgui_widgets.cpp
+        ${imgui_SOURCE_DIR}/backends/imgui_impl_glfw.cpp
+        ${imgui_SOURCE_DIR}/backends/imgui_impl_opengl3.cpp
+        ${implot_SOURCE_DIR}/implot.cpp
+        ${implot_SOURCE_DIR}/implot_items.cpp
+    )
+    target_include_directories(bbg_imgui_implot SYSTEM PUBLIC
+        ${imgui_SOURCE_DIR}
+        ${imgui_SOURCE_DIR}/backends
+        ${implot_SOURCE_DIR}
+    )
+    target_link_libraries(bbg_imgui_implot PUBLIC glfw OpenGL::GL)
+
+    add_executable(bloomberg_terminal
+        src/main.cpp
+        src/theme.cpp
+        src/terminal_app.cpp
+    )
+    target_link_libraries(bloomberg_terminal PRIVATE
+        bbg_core
+        bbg_imgui_implot
+    )
+    bbg_apply_strict_flags(bloomberg_terminal)
+
+    if(WIN32)
+        target_link_libraries(bloomberg_terminal PRIVATE gdi32 dwmapi)
+        if(MINGW)
+            target_link_options(bloomberg_terminal PRIVATE -static -static-libgcc -static-libstdc++)
+        endif()
     endif()
 endif()
 
-add_test(NAME BloombergQuantAndConcurrencyTests COMMAND bloomberg_tests)
+# ---------------------------------------------------------------------------
+# Automated Unit & Concurrency Test Suite
+# ---------------------------------------------------------------------------
+if(BBG_BUILD_TESTS AND BUILD_TESTING)
+    add_executable(bloomberg_tests
+        tests/unit_tests.cpp
+    )
+    target_link_libraries(bloomberg_tests PRIVATE bbg_core)
+    bbg_apply_strict_flags(bloomberg_tests)
+
+    if(WIN32 AND MINGW)
+        target_link_options(bloomberg_tests PRIVATE -static -static-libgcc -static-libstdc++)
+    endif()
+
+    add_test(NAME BloombergQuantAndConcurrencyTests COMMAND bloomberg_tests)
+endif()

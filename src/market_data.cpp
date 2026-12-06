@@ -517,7 +517,9 @@ void MarketSimulator::SetActiveEquityIndex(int idx) noexcept {
 
 bool MarketSimulator::SelectEquityByTicker(std::string_view cmd) {
     std::string upper(cmd);
-    std::transform(upper.begin(), upper.end(), upper.begin(), [](unsigned char c){ return std::toupper(c); });
+    std::transform(upper.begin(), upper.end(), upper.begin(), [](unsigned char c) {
+        return static_cast<char>(std::toupper(c));
+    });
     for (size_t i = 0; i < equities_.size(); ++i) {
         if (upper.find(equities_[i].ticker) != std::string::npos) {
             active_equity_idx_ = static_cast<int>(i);
