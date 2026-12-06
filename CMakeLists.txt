@@ -121,9 +121,7 @@ if(BBG_BUILD_GUI)
         ${imgui_SOURCE_DIR}/backends
         ${implot_SOURCE_DIR}
     )
-    if(EMSCRIPTEN)
-        target_compile_options(bbg_imgui_implot PUBLIC -sUSE_GLFW=3)
-    else()
+    if(NOT EMSCRIPTEN)
         target_link_libraries(bbg_imgui_implot PUBLIC glfw OpenGL::GL)
     endif()
 
