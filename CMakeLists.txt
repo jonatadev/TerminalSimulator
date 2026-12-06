@@ -157,7 +157,7 @@ if(BBG_BUILD_TESTS AND BUILD_TESTING)
     FetchContent_Declare(
         doctest
         GIT_REPOSITORY https://github.com/doctest/doctest.git
-        GIT_TAG v2.4.11
+        GIT_TAG v2.5.3
         GIT_SHALLOW TRUE
     )
     set(DOCTEST_WITH_TESTS OFF CACHE BOOL "" FORCE)
