@@ -11,25 +11,22 @@ namespace {
 
 using namespace BloombergTheme;
 
-void RenderPortSummaryStrip(const MarketSimulator& sim, double total_mkt_val, double total_cost,
-                            double day_pnl) {
-    const double unreal_pnl = total_mkt_val - total_cost;
-    const double nav = total_mkt_val + sim.CashBalanceUsd();
-    const double var_95 = total_mkt_val * 0.0215;
-
+void RenderPortSummaryStrip(const portfolio::PortfolioRiskSnapshot& risk) {
     ImGui::BeginChild("##PORTSummaryCards", ImVec2(0, 52.0f), true);
     ImGui::TextColored(Colors::Amber, "NET ASSET VALUE (NAV):"); ImGui::SameLine();
-    ImGui::TextColored(Colors::TextWhite, "$%.2f", nav);         ImGui::SameLine(290.0f);
+    ImGui::TextColored(Colors::TextWhite, "$%.2f", risk.nav);    ImGui::SameLine(290.0f);
     ImGui::TextColored(Colors::Amber, "UNREALIZED P&L:");        ImGui::SameLine();
-    ImGui::TextColored(unreal_pnl >= 0 ? Colors::UpGreen : Colors::DownRed, "$%+.2f", unreal_pnl);
+    ImGui::TextColored(risk.unrealized_pnl >= 0 ? Colors::UpGreen : Colors::DownRed, "$%+.2f",
+                       risk.unrealized_pnl);
     ImGui::SameLine(540.0f);
     ImGui::TextColored(Colors::Amber, "INTRADAY P&L:");          ImGui::SameLine();
-    ImGui::TextColored(day_pnl >= 0 ? Colors::UpGreen : Colors::DownRed, "$%+.2f", day_pnl);
+    ImGui::TextColored(risk.intraday_pnl >= 0 ? Colors::UpGreen : Colors::DownRed, "$%+.2f",
+                       risk.intraday_pnl);
     ImGui::SameLine(780.0f);
-    ImGui::TextColored(Colors::CyanBlue, "1D VaR (95%%): $%.2f  |  Sharpe: 2.14", var_95);
+    ImGui::TextColored(Colors::CyanBlue, "1D VaR (95%%): $%.2f  |  Sharpe: 2.14", risk.var_95_1d);
     ImGui::TextColored(Colors::TextMutedGrey,
                        "Cash Balance: $%.2f   |   Realized P&L: $%+.2f   |   Gross Exposure: $%.2f",
-                       sim.CashBalanceUsd(), sim.RealizedPnlUsd(), total_mkt_val);
+                       risk.cash_balance, risk.realized_pnl, risk.total_market_value);
     ImGui::EndChild();
 }
 
@@ -157,20 +154,12 @@ void RenderScreenPORT(MarketSimulator& sim, AppState& state) {
     ImGui::EndChild();
     ImGui::PopStyleColor();
 
-    double total_mkt_val = 0.0;
-    double total_cost = 0.0;
-    double day_pnl = 0.0;
-    for (const auto& pos : sim.GetPortfolio()) {
-        total_mkt_val += pos.current_price * pos.quantity;
-        total_cost += pos.avg_cost * pos.quantity;
-        day_pnl += pos.day_change * pos.quantity;
-    }
-
-    RenderPortSummaryStrip(sim, total_mkt_val, total_cost, day_pnl);
+    const auto risk = sim.ComputePortfolioRisk();
+    RenderPortSummaryStrip(risk);
 
     const float avail_w = ImGui::GetContentRegionAvail().x;
     const float avail_h = ImGui::GetContentRegionAvail().y;
-    RenderPortHoldingsTable(sim, total_mkt_val, avail_w * 0.62f, avail_h);
+    RenderPortHoldingsTable(sim, risk.total_market_value, avail_w * 0.62f, avail_h);
     ImGui::SameLine(0, 6.0f);
     RenderEMSXTicketAndBlotter(sim, state, avail_h);
 }

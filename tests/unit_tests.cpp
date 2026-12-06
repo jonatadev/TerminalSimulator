@@ -2,6 +2,7 @@
 #include <doctest.h>
 
 #include "commands/command_parser.h"
+#include "core/clock.h"
 #include "core/crc32.h"
 #include "core/format_utils.h"
 #include "core/spsc_ring_buffer.h"
@@ -9,6 +10,7 @@
 #include "export/report_exporter.h"
 #include "feed/market_feed_client.h"
 #include "market/market_simulator.h"
+#include "portfolio/portfolio_manager.h"
 #include "quant/quant_math.h"
 
 #include <atomic>
@@ -37,6 +39,17 @@ public:
 
 private:
     double price_;
+};
+
+class FakeClock final : public bbg::IClock {
+public:
+    explicit FakeClock(std::string fixed_time = "12:34:56")
+        : fixed_time_(std::move(fixed_time)) {}
+
+    [[nodiscard]] std::string FormatTimeHMS() const override { return fixed_time_; }
+
+private:
+    std::string fixed_time_;
 };
 
 } // namespace
@@ -384,5 +397,39 @@ TEST_SUITE("CommandsAndSimulator") {
         std::this_thread::sleep_for(std::chrono::milliseconds(400));
         (void)sim.UpdateUIState(0.016f);
         CHECK(sim.TotalTicksProcessed() > 0);
+    }
+
+    TEST_CASE("PortfolioManager SRP, deterministic FakeClock, risk snapshot, and Observer hook") {
+        auto fake_clock = std::make_shared<FakeClock>("09:30:00");
+        bbg::portfolio::PortfolioManager pm(
+            {{"AAPL", "Apple Inc", 100, 150.0, 200.0, 5.0}}, {}, 100000.0, 1000.0, fake_clock);
+
+        int callback_count = 0;
+        int last_order_id = 0;
+        pm.SetOrderExecutedCallback([&](const bbg::EMSXOrder& order) {
+            ++callback_count;
+            last_order_id = order.order_id;
+        });
+
+        const auto snap0 = pm.ComputeRiskSnapshot();
+        CHECK(snap0.total_market_value == doctest::Approx(20000.0));
+        CHECK(snap0.unrealized_pnl == doctest::Approx(5000.0));
+        CHECK(snap0.intraday_pnl == doctest::Approx(500.0));
+        CHECK(snap0.nav == doctest::Approx(120000.0));
+        CHECK(snap0.var_95_1d == doctest::Approx(20000.0 * 0.0215));
+
+        bbg::EquityProfile eq;
+        eq.ticker = "AAPL";
+        eq.short_name = "Apple Inc";
+        eq.last_price = 200.0;
+        eq.bid = 199.95;
+        eq.ask = 200.05;
+
+        const auto order = pm.SubmitOrder(eq, bbg::OrderSide::Buy, 50, bbg::OrderType::Limit, 200.0);
+        REQUIRE(order.has_value());
+        CHECK(order->time_str == "09:30:00");
+        CHECK(callback_count == 1);
+        CHECK(last_order_id == order->order_id);
+        CHECK(pm.CashBalanceUsd() == doctest::Approx(90000.0));
     }
 }
