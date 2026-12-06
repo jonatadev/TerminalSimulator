@@ -1,5 +1,6 @@
 #include "commands/command_parser.h"
 #include "core/crc32.h"
+#include "core/format_utils.h"
 #include "core/spsc_ring_buffer.h"
 #include "export/report_exporter.h"
 #include "feed/market_feed_client.h"
@@ -134,6 +135,36 @@ void TestTechnicalIndicators() {
     EXPECT_TRUE(up_tech.sma20.back() > up_tech.bb_lower.back());
     EXPECT_TRUE(up_tech.sma20.back() > up_tech.sma50.back());
     EXPECT_NEAR(up_tech.rsi14.back(), 100.0, 1e-6);
+
+    // Numerical equivalence: O(N) sliding window vs naive reference on oscillating large prices
+    std::vector<double> osc(120);
+    for (int i = 0; i < 120; ++i) {
+        osc[static_cast<std::size_t>(i)] = 89000.0 + std::sin(i * 0.35) * 420.0 + i * 2.5;
+    }
+    bbg::quant::TechnicalSeries reused;
+    bbg::quant::ComputeTechnicalsInto(osc, reused);
+    const std::size_t idx = 119;
+    double ref_s20 = 0.0;
+    for (std::size_t j = idx - 19; j <= idx; ++j) ref_s20 += osc[j];
+    const double ref_mean20 = ref_s20 / 20.0;
+    double ref_var = 0.0;
+    for (std::size_t j = idx - 19; j <= idx; ++j) {
+        const double d = osc[j] - ref_mean20;
+        ref_var += d * d;
+    }
+    const double ref_std = std::sqrt(ref_var / 20.0);
+    EXPECT_NEAR(reused.sma20[idx], ref_mean20, 1e-7);
+    EXPECT_NEAR(reused.bb_upper[idx], ref_mean20 + 2.0 * ref_std, 1e-7);
+    EXPECT_NEAR(reused.bb_lower[idx], ref_mean20 - 2.0 * ref_std, 1e-7);
+
+    // Zero-allocation formatters
+    char fbuf[32]{};
+    EXPECT_TRUE(bbg::FormatFixed(fbuf, sizeof(fbuf), 1.639, 3, false) == "1.639");
+    EXPECT_TRUE(bbg::FormatFixed(fbuf, sizeof(fbuf), 0.125, 3, true) == "+0.125");
+    EXPECT_TRUE(bbg::FormatFixed(fbuf, sizeof(fbuf), -0.125, 3, true) == "-0.125");
+    EXPECT_TRUE(bbg::FormatNumberWithCommas(fbuf, sizeof(fbuf), 102477.1, 1) == "102,477.1");
+    EXPECT_TRUE(bbg::FormatNumberWithCommas(fbuf, sizeof(fbuf), -2729.8, 1) == "-2,729.8");
+    EXPECT_TRUE(bbg::FormatNumberWithCommas(fbuf, sizeof(fbuf), 2450120.0, 1) == "2,450,120.0");
 }
 
 void TestMarketSimulatorAndEMSXPortfolio() {

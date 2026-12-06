@@ -87,14 +87,21 @@ private:
     char ib_input_buf_[256] = "";
     std::string status_message_ = "Ready — Use F1..F10 or type OMON, PORT, EMSX, IMAP, FXC, QUAD, IB";
 
-    // GP Technical Indicator toggles
+    // GP Technical Indicator toggles & reusable plot scratch buffer
     bool gp_show_sma_ = true;
     bool gp_show_bollinger_ = true;
     bool gp_show_rsi_ = true;
+    std::vector<double> gp_x_axis_cache_;
 
-    // OMON parameters
+    // OMON parameters & revision-invalidated option chain cache
     float omon_days_to_expiry_ = 30.0f;
     float omon_risk_free_pct_ = 1.85f;
+    std::uint64_t omon_cached_revision_ = 0;
+    int omon_cached_equity_idx_ = -1;
+    float omon_cached_dte_ = -1.0f;
+    float omon_cached_rfr_ = -1.0f;
+    std::vector<double> omon_strikes_cache_;
+    std::vector<double> omon_ivs_cache_;
 
     // EMSX Order Ticket state
     int emsx_qty_ = 100;
