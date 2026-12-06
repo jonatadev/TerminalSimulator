@@ -52,6 +52,18 @@ private:
     std::string fixed_time_;
 };
 
+class FakeTickGenerator final : public bbg::market::ITickGenerator {
+public:
+    [[nodiscard]] std::array<bbg::TickEvent, 4> NextBatch() noexcept override {
+        return {
+            bbg::UsswRateTick{0, 0.005},
+            bbg::IndexPriceTick{0, 1.0},
+            bbg::EquityQuoteTick{0, 0.50, 0.0},
+            bbg::FxRateTick{1, 0.001},
+        };
+    }
+};
+
 } // namespace
 
 TEST_SUITE("SPSCRingBuffer") {
@@ -431,5 +443,27 @@ TEST_SUITE("CommandsAndSimulator") {
         CHECK(callback_count == 1);
         CHECK(last_order_id == order->order_id);
         CHECK(pm.CashBalanceUsd() == doctest::Approx(90000.0));
+    }
+
+    TEST_CASE("C++20 LockFreePayload concept, std::variant TickEvent, and ITickGenerator Strategy") {
+        static_assert(bbg::LockFreePayload<bbg::TickEvent>);
+        static_assert(!bbg::LockFreePayload<std::string>);
+
+        auto gen = std::make_unique<FakeTickGenerator>();
+        const auto batch = gen->NextBatch();
+        CHECK(std::holds_alternative<bbg::UsswRateTick>(batch[0]));
+        CHECK(std::holds_alternative<bbg::IndexPriceTick>(batch[1]));
+        CHECK(std::holds_alternative<bbg::EquityQuoteTick>(batch[2]));
+        CHECK(std::holds_alternative<bbg::FxRateTick>(batch[3]));
+
+        // Inject deterministic ITickGenerator + FakeClock into MarketSimulator
+        bbg::MarketSimulator sim(std::make_unique<FakeFeedClient>(),
+                                 std::make_shared<FakeClock>("10:00:00"),
+                                 std::make_unique<FakeTickGenerator>());
+        sim.SetLiveWebApiEnabled(false);
+        const double mcd_before = sim.GetActiveEquity().last_price;
+        std::this_thread::sleep_for(std::chrono::milliseconds(400));
+        (void)sim.UpdateUIState(0.016f);
+        CHECK(sim.GetActiveEquity().last_price > mcd_before);
     }
 }
