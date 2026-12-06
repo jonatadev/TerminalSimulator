@@ -125,6 +125,15 @@ if(BBG_BUILD_GUI)
         src/main.cpp
         src/theme.cpp
         src/terminal_app.cpp
+        src/ui/chrome_bar.cpp
+        src/ui/screen_ussw.cpp
+        src/ui/screen_fa.cpp
+        src/ui/screen_gp.cpp
+        src/ui/screen_market_views.cpp
+        src/ui/screen_omon.cpp
+        src/ui/screen_port_emsx.cpp
+        src/ui/screen_imap_fxc.cpp
+        src/ui/screen_quad_ib.cpp
     )
     target_link_libraries(bloomberg_terminal PRIVATE
         bbg_core
